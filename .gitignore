@@ -53,3 +53,8 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Streamer.bot local update files & optional GitHub token
+github_token.txt
+*_Updates/
+Subathon_Updates/

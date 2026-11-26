@@ -14,13 +14,13 @@ public class CPHInline
     // =========================================================================
     // CONSTANTS & CONFIGURATION KEYS
     // =========================================================================
-    private const string ScriptVersion = "1.0.0";
+    private const string ScriptVersion = "1.1.0";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_subathon";
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
     private const string GitHubReleasesFallbackUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
     private const string GitHubReleaseUrlPrefix = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/";
-    private const string GitHubRawImportUrlTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/import.sb";
+    private const string GitHubRawFileUrlTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/{1}";
     private const string UpdateDownloadFolderName = "Subathon_Updates";
     private const int UpdateCheckIntervalHours = 24;
     private const int ManualUpdateCooldownSeconds = 15;
@@ -819,7 +819,7 @@ public class CPHInline
     }
 
     // Trigger: !subathonUpdate (Broadcaster / Mod / Editor Test)
-    // Supports optional subcommands: "!subathonUpdate get" / "!subathonUpdate getupdate" / "!subathonUpdate getupdate force"
+    // Supports optional subcommands: "!subathonUpdate get [force] [full]" / "!subathonUpdate getupdate [force] [full]"
     public bool CheckUpdateManual()
     {
         try
@@ -828,11 +828,11 @@ public class CPHInline
             SyncSettingsFromArgs(lang);
 
             string rawInput = GetArgString("rawInput").ToLowerInvariant();
-            if (rawInput == "get" || rawInput == "getupdate" || rawInput == "download" ||
-                rawInput == "get force" || rawInput == "getupdate force" || rawInput == "download force")
+            string[] tokens = rawInput.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length > 0 && (tokens[0] == "get" || tokens[0] == "getupdate" || tokens[0] == "download"))
             {
-                bool force = rawInput.EndsWith("force", StringComparison.OrdinalIgnoreCase);
-                HandleGetUpdateCommand(lang, force);
+                ParseUpdateDownloadFlags(rawInput, out bool forceDownload, out bool fullImport);
+                HandleGetUpdateCommand(lang, forceDownload, fullImport);
                 return true;
             }
 
@@ -859,16 +859,17 @@ public class CPHInline
         return true;
     }
 
-    // Trigger: !subathonGetUpdate [force] (Broadcaster / Editor Test only)
+    // Trigger: !subathonGetUpdate [force] [full] (Broadcaster / Editor Test only)
+    //   Default: downloads Safe Core-Update (update.sb) with automatic fallback to import.sb
+    //   'full':  downloads Full Initial Setup (import.sb)
     public bool DownloadUpdate()
     {
         try
         {
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
-            string rawInput = GetArgString("rawInput").ToLowerInvariant();
-            bool forceDownload = rawInput == "force";
-            HandleGetUpdateCommand(lang, forceDownload);
+            ParseUpdateDownloadFlags(GetArgString("rawInput"), out bool forceDownload, out bool fullImport);
+            HandleGetUpdateCommand(lang, forceDownload, fullImport);
         }
         catch (Exception ex)
         {
@@ -878,7 +879,25 @@ public class CPHInline
         return true;
     }
 
-    private void HandleGetUpdateCommand(string lang, bool forceDownload)
+    private void ParseUpdateDownloadFlags(string rawInput, out bool forceDownload, out bool fullImport)
+    {
+        forceDownload = false;
+        fullImport = false;
+        if (string.IsNullOrWhiteSpace(rawInput))
+            return;
+
+        string[] parts = rawInput.ToLowerInvariant().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string p = parts[i];
+            if (p == "force")
+                forceDownload = true;
+            else if (p == "full" || p == "all" || p == "init" || p == "initial")
+                fullImport = true;
+        }
+    }
+
+    private void HandleGetUpdateCommand(string lang, bool forceDownload, bool fullImport = false)
     {
         if (!HasBroadcasterPermission(out string userName))
         {
@@ -929,11 +948,23 @@ public class CPHInline
                 return;
             }
 
-            string rawImportUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawImportUrlTemplate, Uri.EscapeDataString(tagName));
-            string importContent = DownloadImportString(rawImportUrl, UpdateDownloadTimeoutMs);
+            // Default: download Safe Core-Update (update.sb) that preserves user Settings/Triggers.
+            // Automatic fallback to full import.sb if release has no update.sb, or when 'full' is requested.
+            string targetFileKind = fullImport ? "import" : "update";
+            string rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(tagName), targetFileKind + ".sb");
+            string importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
+
+            if (string.IsNullOrEmpty(importContent) && !fullImport)
+            {
+                CPH.LogInfo($"[Subathon] No update.sb found for {SanitizeLogText(tagName)}, falling back to full import.sb.");
+                targetFileKind = "import";
+                rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(tagName), "import.sb");
+                importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
+            }
+
             if (string.IsNullOrEmpty(importContent))
             {
-                CPH.LogError($"[Subathon] Failed to download import.sb from {SanitizeLogText(rawImportUrl)}");
+                CPH.LogError($"[Subathon] Failed to download {targetFileKind}.sb from {SanitizeLogText(rawUrl)}");
                 SafeSendMessage(
                     Msg("langMsgUpdateDownloadFailed", lang)
                         .Replace("%latestVersion%", cleanLatest)
@@ -944,7 +975,7 @@ public class CPHInline
             importContent = importContent.Trim();
             if (!ValidateStreamerBotImportPayload(importContent, out string validationError))
             {
-                CPH.LogError($"[Subathon] Downloaded import.sb failed integrity check: {SanitizeLogText(validationError)}");
+                CPH.LogError($"[Subathon] Downloaded {targetFileKind}.sb failed integrity check: {SanitizeLogText(validationError)}");
                 SafeSendMessage(
                     Msg("langMsgUpdateDownloadFailed", lang)
                         .Replace("%latestVersion%", cleanLatest)
@@ -954,7 +985,8 @@ public class CPHInline
 
             string outputDir = Path.GetFullPath(GetUpdateOutputDirectory());
             Directory.CreateDirectory(outputDir);
-            string fileName = "import_v" + cleanLatest + ".sb";
+            string filePrefix = targetFileKind == "update" ? "update_v" : "import_v";
+            string fileName = filePrefix + cleanLatest + ".sb";
             string filePath = Path.GetFullPath(Path.Combine(outputDir, fileName));
 
             // Path traversal guard: verify canonical path stays strictly inside outputDir
@@ -974,14 +1006,14 @@ public class CPHInline
             File.WriteAllText(filePath, importContent, Encoding.ASCII);
 
             bool copiedToClipboard = TryCopyToClipboard(importContent);
-            CPH.LogInfo($"[Subathon] Downloaded v{cleanLatest} import.sb to '{SanitizeLogText(filePath)}' (clipboard: {copiedToClipboard}).");
+            CPH.LogInfo($"[Subathon] Downloaded v{cleanLatest} {targetFileKind}.sb to '{SanitizeLogText(filePath)}' (clipboard: {copiedToClipboard}).");
 
             string templateKey = copiedToClipboard ? "langMsgUpdateDownloadSuccess" : "langMsgUpdateDownloadFileOnly";
             SafeSendMessage(
                 Msg(templateKey, lang)
                     .Replace("%latestVersion%", cleanLatest)
                     .Replace("%currentVersion%", ScriptVersion)
-                    .Replace("%filePath%", filePath)
+                    .Replace("%filePath%", FormatChatSafePath(filePath, false))
                     .Replace("%url%", releaseUrl));
         }
         catch (Exception ex)
@@ -1118,6 +1150,49 @@ public class CPHInline
     protected virtual string GetUpdateOutputDirectory()
     {
         return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, UpdateDownloadFolderName);
+    }
+
+    private string FormatChatSafePath(string fullPath, bool isDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+            return isDirectory ? ".\\" : "";
+
+        try
+        {
+            string normalizedTarget = Path.GetFullPath(fullPath).TrimEnd('\\', '/');
+            string baseDirRaw = AppDomain.CurrentDomain.BaseDirectory;
+            if (!string.IsNullOrWhiteSpace(baseDirRaw))
+            {
+                string baseDir = Path.GetFullPath(baseDirRaw).TrimEnd('\\', '/');
+                string basePrefix = baseDir + Path.DirectorySeparatorChar;
+                if (normalizedTarget.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    string rel = normalizedTarget.Substring(basePrefix.Length).Replace('/', '\\').Trim('\\');
+                    string baseFolderName = Path.GetFileName(baseDir);
+                    string combined = !string.IsNullOrEmpty(baseFolderName)
+                        ? ".\\" + baseFolderName + "\\" + rel
+                        : ".\\" + rel;
+                    return isDirectory ? combined + "\\" : combined;
+                }
+            }
+
+            if (isDirectory)
+            {
+                string leaf = Path.GetFileName(normalizedTarget);
+                return !string.IsNullOrEmpty(leaf) ? ".\\" + leaf + "\\" : ".\\";
+            }
+
+            string fileName = Path.GetFileName(normalizedTarget);
+            string parentDir = Path.GetDirectoryName(normalizedTarget);
+            string parentName = !string.IsNullOrEmpty(parentDir) ? Path.GetFileName(parentDir.TrimEnd('\\', '/')) : "";
+            return !string.IsNullOrEmpty(parentName) && !string.IsNullOrEmpty(fileName)
+                ? ".\\" + parentName + "\\" + fileName
+                : (!string.IsNullOrEmpty(fileName) ? ".\\" + fileName : ".\\");
+        }
+        catch
+        {
+            return isDirectory ? ".\\" + UpdateDownloadFolderName + "\\" : "update.sb";
+        }
     }
 
     protected virtual bool TryCopyToClipboard(string text)
@@ -1284,9 +1359,9 @@ public class CPHInline
             }
 
             JObject parsed = JObject.Parse(jsonText);
-            if (parsed["meta"] == null || parsed["data"] == null)
+            if (parsed["version"] == null || parsed["meta"] == null || parsed["data"] == null)
             {
-                error = "Decompressed JSON missing required 'meta' or 'data' fields.";
+                error = "Decompressed JSON missing required 'version', 'meta', or 'data' fields.";
                 return false;
             }
 
