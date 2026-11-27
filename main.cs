@@ -818,7 +818,7 @@ public class CPHInline
         return true;
     }
 
-    // Trigger: !subathonUpdate (Broadcaster / Mod / Editor Test)
+    // Trigger: !subathonUpdate (Broadcaster / Editor Test only)
     // Supports optional subcommands: "!subathonUpdate get [force] [full]" / "!subathonUpdate getupdate [force] [full]"
     public bool CheckUpdateManual()
     {
@@ -836,7 +836,7 @@ public class CPHInline
                 return true;
             }
 
-            if (!HasAdminPermission(out string userName))
+            if (!HasBroadcasterPermission(out string userName))
             {
                 SafeSendMessage(Msg("langMsgUpdateDenied", lang).Replace("%user%", SanitizeUserName(userName)));
                 return true;
@@ -1677,7 +1677,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 Subathon-Update verfügbar! Aktuell: v%currentVersion% → Neu: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core ist auf dem neuesten Stand (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Update-Prüfung fehlgeschlagen (aktuell: v%currentVersion%). Details im Streamer.bot-Log.";
-            case "langMsgUpdateDenied": return "❌ %user%, du hast keine Berechtigung, den Update-Check auszuführen! (Nur Moderatoren/Broadcaster)";
+            case "langMsgUpdateDenied": return "❌ %user%, nur der Broadcaster darf den Update-Check ausführen!";
             case "langMsgUpdateDownloadSuccess": return "📦 Update v%latestVersion% gespeichert (%filePath%) & in die Zwischenablage kopiert! In Streamer.bot: Import → Strg+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 Update v%latestVersion% gespeichert unter: %filePath% (Inhalt kopieren → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ Download von Update v%latestVersion% fehlgeschlagen. Details im Streamer.bot-Log.";
@@ -1715,7 +1715,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 Subathon update available! Current: v%currentVersion% → Latest: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core is up to date (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Update check failed (current: v%currentVersion%). Check Streamer.bot logs for details.";
-            case "langMsgUpdateDenied": return "❌ %user%, you don't have permission to run the update check! (Moderators/Broadcaster only)";
+            case "langMsgUpdateDenied": return "❌ %user%, only the broadcaster can run the update check!";
             case "langMsgUpdateDownloadSuccess": return "📦 Update v%latestVersion% saved (%filePath%) & copied to clipboard! In Streamer.bot: Import → Ctrl+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 Update v%latestVersion% saved to: %filePath% (copy contents → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ Failed to download update v%latestVersion%. Check Streamer.bot logs for details.";
@@ -1753,7 +1753,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 ¡Actualización de Subathon disponible! Actual: v%currentVersion% → Nueva: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core está actualizado (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Error al comprobar actualizaciones (actual: v%currentVersion%). Revisa el registro de Streamer.bot.";
-            case "langMsgUpdateDenied": return "❌ %user%, no tienes permiso para comprobar actualizaciones. (Solo Moderadores/Broadcaster)";
+            case "langMsgUpdateDenied": return "❌ %user%, ¡solo el broadcaster puede comprobar actualizaciones!";
             case "langMsgUpdateDownloadSuccess": return "📦 ¡Actualización v%latestVersion% guardada (%filePath%) y copiada al portapapeles! En Streamer.bot: Import → Ctrl+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 Actualización v%latestVersion% guardada en: %filePath% (copia el contenido → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ Error al descargar la actualización v%latestVersion%. Revisa el registro de Streamer.bot.";
@@ -1791,7 +1791,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 Mise à jour Subathon disponible ! Actuelle : v%currentVersion% → Nouvelle : v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core est à jour (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Échec de la vérification de mise à jour (actuelle : v%currentVersion%). Voir les logs Streamer.bot.";
-            case "langMsgUpdateDenied": return "❌ %user%, vous n'avez pas la permission de vérifier les mises à jour ! (Modérateurs/Broadcaster uniquement)";
+            case "langMsgUpdateDenied": return "❌ %user%, seul le broadcaster peut vérifier les mises à jour !";
             case "langMsgUpdateDownloadSuccess": return "📦 Mise à jour v%latestVersion% enregistrée (%filePath%) et copiée dans le presse-papiers ! Streamer.bot : Import → Ctrl+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 Mise à jour v%latestVersion% enregistrée dans : %filePath% (copiez le contenu → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ Échec du téléchargement de la mise à jour v%latestVersion%. Voir les logs Streamer.bot.";
@@ -1829,7 +1829,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 Atualização do Subathon disponível! Atual: v%currentVersion% → Nova: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core está atualizado (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Falha ao verificar atualizações (atual: v%currentVersion%). Veja os logs do Streamer.bot.";
-            case "langMsgUpdateDenied": return "❌ %user%, você não tem permissão para verificar atualizações! (Apenas Moderadores/Broadcaster)";
+            case "langMsgUpdateDenied": return "❌ %user%, apenas o broadcaster pode verificar atualizações!";
             case "langMsgUpdateDownloadSuccess": return "📦 Atualização v%latestVersion% salva (%filePath%) e copiada para a área de transferência! Streamer.bot: Import → Ctrl+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 Atualização v%latestVersion% salva em: %filePath% (copie o conteúdo → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ Falha ao baixar a atualização v%latestVersion%. Veja os logs do Streamer.bot.";
@@ -1867,7 +1867,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 Subathon güncellemesi mevcut! Mevcut: v%currentVersion% → Yeni: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core güncel (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Güncelleme kontrolü başarısız (mevcut: v%currentVersion%). Streamer.bot loglarını kontrol edin.";
-            case "langMsgUpdateDenied": return "❌ %user%, güncelleme kontrolü yapma yetkiniz yok! (Sadece Moderatörler/Yayıncı)";
+            case "langMsgUpdateDenied": return "❌ %user%, güncelleme kontrolünü sadece yayıncı yapabilir!";
             case "langMsgUpdateDownloadSuccess": return "📦 v%latestVersion% güncellemesi kaydedildi (%filePath%) ve panoya kopyalandı! Streamer.bot: Import → Ctrl+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 v%latestVersion% güncellemesi şuraya kaydedildi: %filePath% (içeriği kopyala → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ v%latestVersion% güncellemesi indirilemedi. Streamer.bot loglarını kontrol edin.";
@@ -1905,7 +1905,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 Subathon-update beschikbaar! Huidig: v%currentVersion% → Nieuw: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core is up-to-date (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Update-controle mislukt (huidig: v%currentVersion%). Controleer de Streamer.bot-logs.";
-            case "langMsgUpdateDenied": return "❌ %user%, je hebt geen rechten om op updates te controleren! (Alleen Moderators/Broadcaster)";
+            case "langMsgUpdateDenied": return "❌ %user%, alleen de broadcaster mag op updates controleren!";
             case "langMsgUpdateDownloadSuccess": return "📦 Update v%latestVersion% opgeslagen (%filePath%) & naar klembord gekopieerd! Streamer.bot: Import → Ctrl+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 Update v%latestVersion% opgeslagen in: %filePath% (kopieer inhoud → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ Downloaden van update v%latestVersion% mislukt. Controleer de Streamer.bot-logs.";
@@ -1943,7 +1943,7 @@ public class CPHInline
             case "langMsgUpdateAvailable": return "🔔 Dostępna aktualizacja Subathon! Obecna: v%currentVersion% → Nowa: v%latestVersion% | %url%";
             case "langMsgUpdateUpToDate": return "✅ Subathon Core jest aktualny (v%currentVersion%).";
             case "langMsgUpdateCheckFailed": return "⚠️ Sprawdzanie aktualizacji nie powiodło się (obecna: v%currentVersion%). Sprawdź logi Streamer.bot.";
-            case "langMsgUpdateDenied": return "❌ %user%, nie masz uprawnień do sprawdzania aktualizacji! (Tylko Moderatorzy/Streamer)";
+            case "langMsgUpdateDenied": return "❌ %user%, tylko streamer może sprawdzać aktualizacje!";
             case "langMsgUpdateDownloadSuccess": return "📦 Aktualizacja v%latestVersion% zapisana (%filePath%) i skopiowana do schowka! Streamer.bot: Import → Ctrl+V → Import.";
             case "langMsgUpdateDownloadFileOnly": return "📦 Aktualizacja v%latestVersion% zapisana w: %filePath% (skopiuj zawartość → Streamer.bot → Import).";
             case "langMsgUpdateDownloadFailed": return "❌ Pobieranie aktualizacji v%latestVersion% nie powiodło się. Sprawdź logi Streamer.bot.";
