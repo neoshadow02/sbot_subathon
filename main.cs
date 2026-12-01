@@ -17,11 +17,20 @@ public class CPHInline
     private const string ScriptVersion = "1.0.0";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_subathon";
+    private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
     private const string GitHubReleasesFallbackUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
     private const string GitHubReleaseUrlPrefix = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/";
-    private const string GitHubRawImportUrlTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/import.sb";
-    private const string UpdateDownloadFolderName = "Subathon_Updates";
+    private const string GitHubRawFileUrlTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/{1}";
+
+    private const string PluginsRootFolderName = "plugins";
+    private const string PluginUpdatesFolderName = "updates";
+    private const string PluginUpdatesVersionFolderName = "version";
+    private const string PluginDataFolderName = "data";
+    private const string PluginReadmeLinkFileName = "readme.lnk";
+    private const string PluginReadmeUrlFallbackFileName = "readme.url";
+    private const string GitHubTokenFileName = "github_token.txt";
+    private const string GitHubTokenEnvVar = "SBOT_SUBATHON_GITHUB_TOKEN";
     private const int UpdateCheckIntervalHours = 24;
     private const int ManualUpdateCooldownSeconds = 15;
     private const int UpdateCheckTimeoutMs = 3000;
@@ -803,6 +812,7 @@ public class CPHInline
     {
         try
         {
+            EnsurePluginDirectoryAndReadmeLink();
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
             if (!IsConfigBoolTrue("subathonCheckForUpdates", VarCheckForUpdates, true))
@@ -818,8 +828,8 @@ public class CPHInline
         return true;
     }
 
-    // Trigger: !subathonUpdate (Broadcaster / Mod / Editor Test)
-    // Supports optional subcommands: "!subathonUpdate get" / "!subathonUpdate getupdate" / "!subathonUpdate getupdate force"
+    // Trigger: !subathonUpdate (Broadcaster / Editor Test only)
+    // Supports optional subcommands: "!subathonUpdate get [force] [full]"
     public bool CheckUpdateManual()
     {
         try
@@ -828,15 +838,15 @@ public class CPHInline
             SyncSettingsFromArgs(lang);
 
             string rawInput = GetArgString("rawInput").ToLowerInvariant();
-            if (rawInput == "get" || rawInput == "getupdate" || rawInput == "download" ||
-                rawInput == "get force" || rawInput == "getupdate force" || rawInput == "download force")
+            string[] tokens = rawInput.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length > 0 && (tokens[0] == "get" || tokens[0] == "getupdate" || tokens[0] == "download"))
             {
-                bool force = rawInput.EndsWith("force", StringComparison.OrdinalIgnoreCase);
-                HandleGetUpdateCommand(lang, force);
+                ParseUpdateDownloadFlags(rawInput, out bool forceDownload, out bool fullImport);
+                HandleGetUpdateCommand(lang, forceDownload, fullImport);
                 return true;
             }
 
-            if (!HasAdminPermission(out string userName))
+            if (!HasBroadcasterPermission(out string userName))
             {
                 SafeSendMessage(Msg("langMsgUpdateDenied", lang).Replace("%user%", SanitizeUserName(userName)));
                 return true;
@@ -859,16 +869,18 @@ public class CPHInline
         return true;
     }
 
-    // Trigger: !subathonGetUpdate [force] (Broadcaster / Editor Test only)
+    // Trigger: !subathonGetUpdate [force] [full] (Broadcaster / Editor Test only)
+    //   Default: downloads Safe Core-Update (update.sb) with automatic fallback to import.sb
+    //   'full':  downloads Full Initial Setup (import.sb)
+    //   Saved to: <Streamer.bot>\plugins\sbot_subathon\updates\version\<version>\update.sb (or import.sb)
     public bool DownloadUpdate()
     {
         try
         {
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
-            string rawInput = GetArgString("rawInput").ToLowerInvariant();
-            bool forceDownload = rawInput == "force";
-            HandleGetUpdateCommand(lang, forceDownload);
+            ParseUpdateDownloadFlags(GetArgString("rawInput"), out bool forceDownload, out bool fullImport);
+            HandleGetUpdateCommand(lang, forceDownload, fullImport);
         }
         catch (Exception ex)
         {
@@ -878,7 +890,21 @@ public class CPHInline
         return true;
     }
 
-    private void HandleGetUpdateCommand(string lang, bool forceDownload)
+    private void ParseUpdateDownloadFlags(string rawInput, out bool forceDownload, out bool fullImport)
+    {
+        forceDownload = false;
+        fullImport = false;
+        if (string.IsNullOrWhiteSpace(rawInput)) return;
+        string[] parts = rawInput.ToLowerInvariant().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string p = parts[i];
+            if (p == "force") forceDownload = true;
+            else if (p == "full" || p == "all" || p == "init" || p == "initial") fullImport = true;
+        }
+    }
+
+    private void HandleGetUpdateCommand(string lang, bool forceDownload, bool fullImport = false)
     {
         if (!HasBroadcasterPermission(out string userName))
         {
@@ -929,11 +955,23 @@ public class CPHInline
                 return;
             }
 
-            string rawImportUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawImportUrlTemplate, Uri.EscapeDataString(tagName));
-            string importContent = DownloadImportString(rawImportUrl, UpdateDownloadTimeoutMs);
+            // Default: download Safe Core-Update (update.sb) that preserves user Settings/Triggers.
+            // Automatic fallback to full import.sb if release has no update.sb, or when 'full' is requested.
+            string targetFileKind = fullImport ? "import" : "update";
+            string rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(tagName), targetFileKind + ".sb");
+            string importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
+
+            if (string.IsNullOrEmpty(importContent) && !fullImport)
+            {
+                CPH.LogInfo($"[Subathon] No update.sb found for {SanitizeLogText(tagName)}, falling back to full import.sb.");
+                targetFileKind = "import";
+                rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(tagName), "import.sb");
+                importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
+            }
+
             if (string.IsNullOrEmpty(importContent))
             {
-                CPH.LogError($"[Subathon] Failed to download import.sb from {SanitizeLogText(rawImportUrl)}");
+                CPH.LogError($"[Subathon] Failed to download {targetFileKind}.sb from {SanitizeLogText(rawUrl)}");
                 SafeSendMessage(
                     Msg("langMsgUpdateDownloadFailed", lang)
                         .Replace("%latestVersion%", cleanLatest)
@@ -944,7 +982,7 @@ public class CPHInline
             importContent = importContent.Trim();
             if (!ValidateStreamerBotImportPayload(importContent, out string validationError))
             {
-                CPH.LogError($"[Subathon] Downloaded import.sb failed integrity check: {SanitizeLogText(validationError)}");
+                CPH.LogError($"[Subathon] Downloaded {targetFileKind}.sb failed integrity check: {SanitizeLogText(validationError)}");
                 SafeSendMessage(
                     Msg("langMsgUpdateDownloadFailed", lang)
                         .Replace("%latestVersion%", cleanLatest)
@@ -952,18 +990,34 @@ public class CPHInline
                 return;
             }
 
-            string outputDir = Path.GetFullPath(GetUpdateOutputDirectory());
-            Directory.CreateDirectory(outputDir);
-            string fileName = "import_v" + cleanLatest + ".sb";
-            string filePath = Path.GetFullPath(Path.Combine(outputDir, fileName));
+            EnsurePluginDirectoryAndReadmeLink();
 
-            // Path traversal guard: verify canonical path stays strictly inside outputDir
-            string expectedPrefix = outputDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
-                ? outputDir
-                : outputDir + Path.DirectorySeparatorChar;
+            string updatesBaseDir = Path.GetFullPath(GetUpdateOutputDirectory());
+            string versionDir = Path.GetFullPath(GetUpdateVersionDirectory(cleanLatest));
+            string updatesBasePrefix = updatesBaseDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                ? updatesBaseDir
+                : updatesBaseDir + Path.DirectorySeparatorChar;
+            if (!versionDir.StartsWith(updatesBasePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                CPH.LogError("[Subathon] Update download aborted: resolved version directory escaped updates directory.");
+                SafeSendMessage(
+                    Msg("langMsgUpdateDownloadFailed", lang)
+                        .Replace("%latestVersion%", cleanLatest)
+                        .Replace("%currentVersion%", ScriptVersion));
+                return;
+            }
+
+            Directory.CreateDirectory(versionDir);
+            string fileName = targetFileKind == "update" ? "update.sb" : "import.sb";
+            string filePath = Path.GetFullPath(Path.Combine(versionDir, fileName));
+
+            // Path traversal guard: verify canonical path stays strictly inside versionDir
+            string expectedPrefix = versionDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                ? versionDir
+                : versionDir + Path.DirectorySeparatorChar;
             if (!filePath.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
             {
-                CPH.LogError("[Subathon] Update download aborted: resolved output path escaped update directory.");
+                CPH.LogError("[Subathon] Update download aborted: resolved path escaped version directory.");
                 SafeSendMessage(
                     Msg("langMsgUpdateDownloadFailed", lang)
                         .Replace("%latestVersion%", cleanLatest)
@@ -974,14 +1028,14 @@ public class CPHInline
             File.WriteAllText(filePath, importContent, Encoding.ASCII);
 
             bool copiedToClipboard = TryCopyToClipboard(importContent);
-            CPH.LogInfo($"[Subathon] Downloaded v{cleanLatest} import.sb to '{SanitizeLogText(filePath)}' (clipboard: {copiedToClipboard}).");
+            CPH.LogInfo($"[Subathon] Downloaded v{cleanLatest} {targetFileKind}.sb to '{SanitizeLogText(filePath)}' (clipboard: {copiedToClipboard}).");
 
             string templateKey = copiedToClipboard ? "langMsgUpdateDownloadSuccess" : "langMsgUpdateDownloadFileOnly";
             SafeSendMessage(
                 Msg(templateKey, lang)
                     .Replace("%latestVersion%", cleanLatest)
                     .Replace("%currentVersion%", ScriptVersion)
-                    .Replace("%filePath%", filePath)
+                    .Replace("%filePath%", FormatChatSafePath(filePath, false))
                     .Replace("%url%", releaseUrl));
         }
         catch (Exception ex)
@@ -1115,9 +1169,177 @@ public class CPHInline
         return HttpGetBounded(rawUrl, "raw.githubusercontent.com", "text/plain", timeoutMs, MaxImportDownloadBytes);
     }
 
+    protected virtual string GetPluginRootDirectory()
+    {
+        return Path.Combine(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, PluginsRootFolderName), GitHubRepoName);
+    }
+
     protected virtual string GetUpdateOutputDirectory()
     {
-        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, UpdateDownloadFolderName);
+        return Path.Combine(GetPluginRootDirectory(), PluginUpdatesFolderName);
+    }
+
+    protected virtual string GetUpdateVersionDirectory(string cleanVersion)
+    {
+        return Path.Combine(Path.Combine(GetUpdateOutputDirectory(), PluginUpdatesVersionFolderName), cleanVersion);
+    }
+
+    protected virtual string GetDataDirectory()
+    {
+        return Path.Combine(GetPluginRootDirectory(), PluginDataFolderName);
+    }
+
+    private void EnsurePluginDirectoryAndReadmeLink()
+    {
+        try
+        {
+            string pluginRoot = Path.GetFullPath(GetPluginRootDirectory());
+            Directory.CreateDirectory(pluginRoot);
+
+            string lnkPath = Path.Combine(pluginRoot, PluginReadmeLinkFileName);
+            if (File.Exists(lnkPath))
+                return;
+
+            if (TryCreatePluginReadmeShortcut(pluginRoot, GitHubRepoUrl))
+                return;
+
+            string urlFallbackPath = Path.Combine(pluginRoot, PluginReadmeUrlFallbackFileName);
+            if (!File.Exists(urlFallbackPath))
+            {
+                string content = "[InternetShortcut]\r\nURL=" + GitHubRepoUrl + "\r\n";
+                File.WriteAllText(urlFallbackPath, content, new UTF8Encoding(false));
+            }
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn($"[Subathon] Could not create plugin readme link: {SanitizeLogText(ex.Message)}");
+        }
+    }
+
+    protected virtual bool TryCreatePluginReadmeShortcut(string pluginRoot, string repoUrl)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(pluginRoot) || string.IsNullOrWhiteSpace(repoUrl))
+                return false;
+            if (!repoUrl.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string lnkPath = Path.Combine(pluginRoot, PluginReadmeLinkFileName);
+            string systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            if (string.IsNullOrEmpty(systemDir))
+                return false;
+
+            string psPath = Path.Combine(Path.Combine(Path.Combine(systemDir, "WindowsPowerShell"), "v1.0"), "powershell.exe");
+            if (!File.Exists(psPath))
+                return false;
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = psPath,
+                Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$w = New-Object -ComObject WScript.Shell; $s = $w.CreateShortcut($env:SBOT_LNK_PATH); $s.TargetPath = Join-Path $env:SystemRoot 'explorer.exe'; $s.Arguments = $env:SBOT_LNK_URL; $s.Description = $env:SBOT_LNK_URL; $s.Save()\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            startInfo.EnvironmentVariables["SBOT_LNK_PATH"] = lnkPath;
+            startInfo.EnvironmentVariables["SBOT_LNK_URL"] = repoUrl;
+
+            using (var process = Process.Start(startInfo))
+            {
+                if (process == null)
+                    return false;
+                if (!process.WaitForExit(3000))
+                {
+                    try { process.Kill(); } catch { }
+                    return false;
+                }
+                return process.ExitCode == 0 && File.Exists(lnkPath);
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    protected virtual string GetOptionalGitHubToken()
+    {
+        // Export-safe private repo support: read optional Fine-Grained PAT ONLY from local file or env var,
+        // never from Streamer.bot arguments or global variables.
+        try
+        {
+            string dataDir = GetDataDirectory();
+            if (!string.IsNullOrEmpty(dataDir))
+            {
+                string tokenPath = Path.Combine(dataDir, GitHubTokenFileName);
+                if (File.Exists(tokenPath))
+                {
+                    string fileToken = File.ReadAllText(tokenPath, Encoding.UTF8);
+                    string cleaned = StripControlChars(fileToken).Trim();
+                    if (!string.IsNullOrEmpty(cleaned))
+                        return cleaned;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore local token file errors and continue unauthenticated
+        }
+
+        try
+        {
+            string envToken = Environment.GetEnvironmentVariable(GitHubTokenEnvVar);
+            string cleaned = StripControlChars(envToken).Trim();
+            if (!string.IsNullOrEmpty(cleaned))
+                return cleaned;
+        }
+        catch
+        {
+            // Ignore environment variable read errors
+        }
+
+        return "";
+    }
+
+    private string FormatChatSafePath(string fullPath, bool isDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+            return isDirectory ? ".\\" : "";
+
+        try
+        {
+            string normalizedTarget = Path.GetFullPath(fullPath).TrimEnd('\\', '/');
+            string baseDirRaw = AppDomain.CurrentDomain.BaseDirectory;
+            if (!string.IsNullOrWhiteSpace(baseDirRaw))
+            {
+                string baseDir = Path.GetFullPath(baseDirRaw).TrimEnd('\\', '/');
+                string basePrefix = baseDir + Path.DirectorySeparatorChar;
+                if (normalizedTarget.StartsWith(basePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    string rel = normalizedTarget.Substring(basePrefix.Length).Replace('/', '\\').Trim('\\');
+                    string baseFolderName = Path.GetFileName(baseDir);
+                    string combined = !string.IsNullOrEmpty(baseFolderName) ? ".\\" + baseFolderName + "\\" + rel : ".\\" + rel;
+                    return isDirectory ? combined + "\\" : combined;
+                }
+            }
+
+            if (isDirectory)
+            {
+                string leaf = Path.GetFileName(normalizedTarget);
+                return !string.IsNullOrEmpty(leaf) ? ".\\" + leaf + "\\" : ".\\";
+            }
+
+            string fileName = Path.GetFileName(normalizedTarget);
+            string parentDir = Path.GetDirectoryName(normalizedTarget);
+            string parentName = !string.IsNullOrEmpty(parentDir) ? Path.GetFileName(parentDir.TrimEnd('\\', '/')) : "";
+            return !string.IsNullOrEmpty(parentName) && !string.IsNullOrEmpty(fileName)
+                ? ".\\" + parentName + "\\" + fileName
+                : (!string.IsNullOrEmpty(fileName) ? ".\\" + fileName : ".\\");
+        }
+        catch
+        {
+            return isDirectory ? ".\\" + PluginsRootFolderName + "\\" + GitHubRepoName + "\\" : "update.sb";
+        }
     }
 
     protected virtual bool TryCopyToClipboard(string text)
@@ -1198,9 +1420,18 @@ public class CPHInline
             request.Method = "GET";
             if (!string.IsNullOrEmpty(acceptHeader))
                 request.Accept = acceptHeader;
-            request.UserAgent = "Streamer.bot-Subathon/" + ScriptVersion;
+            request.UserAgent = "Streamer.bot-" + GitHubRepoName + "/" + ScriptVersion;
             request.Timeout = timeoutMs;
             request.ReadWriteTimeout = timeoutMs;
+
+            // Attach optional private-repo Bearer token ONLY for whitelisted GitHub hosts
+            if (string.Equals(parsedUri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(parsedUri.Host, "raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+            {
+                string token = GetOptionalGitHubToken();
+                if (!string.IsNullOrEmpty(token))
+                    request.Headers["Authorization"] = "Bearer " + token;
+            }
 
             using (var response = (HttpWebResponse)request.GetResponse())
             {
@@ -1227,8 +1458,35 @@ public class CPHInline
         catch (Exception ex)
         {
             CPH.LogWarn($"[Subathon] HTTP GET failed for '{expectedHost}': {SanitizeLogText(ex.Message)}");
+            LogGitHubTokenHint(ex);
             return null;
         }
+    }
+
+    private void LogGitHubTokenHint(Exception ex)
+    {
+        try
+        {
+            var webEx = ex as WebException;
+            var httpResp = webEx != null ? webEx.Response as HttpWebResponse : null;
+            if (httpResp == null) return;
+
+            int code = (int)httpResp.StatusCode;
+            if (code != 404 && code != 401 && code != 403) return;
+
+            string tokenPath = Path.Combine(GetDataDirectory(), GitHubTokenFileName);
+            if (string.IsNullOrEmpty(GetOptionalGitHubToken()))
+            {
+                CPH.LogWarn($"[Subathon] HINT: HTTP {code} from GitHub. If the repository '{GitHubRepoOwner}/{GitHubRepoName}' is PRIVATE, a GitHub token is required. " +
+                    $"Create the file '{SanitizeLogText(tokenPath)}' (1 line: Fine-Grained PAT with 'Contents: Read-only' for this repo) " +
+                    $"or set the environment variable '{GitHubTokenEnvVar}' and restart Streamer.bot.");
+            }
+            else
+            {
+                CPH.LogWarn($"[Subathon] HINT: HTTP {code} from GitHub although a token was found. Check that the token is valid, not expired, and has 'Contents: Read-only' access to '{GitHubRepoOwner}/{GitHubRepoName}'.");
+            }
+        }
+        catch { }
     }
 
     private string ReadStreamBoundedUtf8(Stream stream, int maxBytes)
@@ -1364,14 +1622,92 @@ public class CPHInline
     // =========================================================================
     // PERMISSIONS, TIMER & STATE HELPERS
     // =========================================================================
+    private bool IsCurrentUserBroadcaster()
+    {
+        // Shared Chat safety (Streamer.bot v1.0+): never treat a guest channel's broadcaster as our broadcaster
+        if (IsArgTrue("isFromSharedChatGuest"))
+            return false;
+
+        // 1. Explicit boolean flags (YouTube isOwner, custom/test triggers)
+        if (IsArgTrue("isBroadcaster") || IsArgTrue("isOwner") || IsArgTrue("isChannelOwner"))
+            return true;
+
+        // 2. Streamer.bot Twitch/Kick role argument (4 = Broadcaster, 3 = Moderator, 2 = VIP, 1 = Viewer)
+        string role = GetArgString("role");
+        if (role == "4" || string.Equals(role, "broadcaster", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 3. Streamer.bot Command Triggered broadcaster variables (%broadcastUserId%, %broadcastUserName%, %broadcastUser%)
+        string userId = GetArgString("userId");
+        string userLogin = GetArgString("userName");
+        string userDisplay = GetArgString("user");
+        string effectiveLogin = !string.IsNullOrEmpty(userLogin) ? userLogin : userDisplay;
+
+        string bcId = GetArgString("broadcastUserId");
+        string bcLogin = GetArgString("broadcastUserName");
+        string bcDisplay = GetArgString("broadcastUser");
+
+        if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(bcId))
+            return string.Equals(userId, bcId, StringComparison.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrEmpty(effectiveLogin) && !string.IsNullOrEmpty(bcLogin))
+            return string.Equals(effectiveLogin, bcLogin, StringComparison.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrEmpty(userDisplay) && !string.IsNullOrEmpty(bcDisplay))
+            return string.Equals(userDisplay, bcDisplay, StringComparison.OrdinalIgnoreCase);
+
+        // 4. Fallback: query connected Twitch broadcaster directly via CPH.TwitchGetBroadcaster()
+        return IsConnectedTwitchBroadcaster(userId, effectiveLogin, userDisplay);
+    }
+
+    protected virtual bool IsConnectedTwitchBroadcaster(string userId, string userLogin, string userDisplay)
+    {
+        try
+        {
+            string source = GetArgString("commandSource").ToLowerInvariant();
+            if (!string.IsNullOrEmpty(source) && source != "twitch" && source != "twitchwhisper" && source != "whisper")
+                return false;
+
+            var bc = CPH.TwitchGetBroadcaster();
+            if (bc == null)
+                return false;
+
+            if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(bc.UserId))
+                return string.Equals(userId, bc.UserId, StringComparison.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrEmpty(userLogin) && !string.IsNullOrEmpty(bc.UserLogin))
+                return string.Equals(userLogin, bc.UserLogin, StringComparison.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrEmpty(userDisplay) && !string.IsNullOrEmpty(bc.UserName))
+                return string.Equals(userDisplay, bc.UserName, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn($"[Subathon] TwitchGetBroadcaster fallback failed: {SanitizeLogText(ex.Message)}");
+        }
+        return false;
+    }
+
+    private bool IsCurrentUserMod()
+    {
+        if (IsArgTrue("isFromSharedChatGuest"))
+            return false;
+
+        if (IsArgTrue("isMod") || IsArgTrue("isModerator"))
+            return true;
+
+        string role = GetArgString("role");
+        return role == "3" ||
+               string.Equals(role, "moderator", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(role, "mod", StringComparison.OrdinalIgnoreCase);
+    }
+
     private bool HasAdminPermission(out string userName)
     {
         string userId = GetArgString("userId");
         userName = GetArgString("user");
         bool isDirectEditorTest = string.IsNullOrEmpty(userId) && string.IsNullOrEmpty(userName);
-        bool isBroadcaster = IsArgTrue("isBroadcaster") || IsArgTrue("isOwner");
-        bool isMod = IsArgTrue("isMod") || IsArgTrue("isModerator");
-        return isBroadcaster || isMod || isDirectEditorTest;
+        return IsCurrentUserBroadcaster() || IsCurrentUserMod() || isDirectEditorTest;
     }
 
     private bool HasBroadcasterPermission(out string userName)
@@ -1379,8 +1715,7 @@ public class CPHInline
         string userId = GetArgString("userId");
         userName = GetArgString("user");
         bool isDirectEditorTest = string.IsNullOrEmpty(userId) && string.IsNullOrEmpty(userName);
-        bool isBroadcaster = IsArgTrue("isBroadcaster") || IsArgTrue("isOwner");
-        return isBroadcaster || isDirectEditorTest;
+        return IsCurrentUserBroadcaster() || isDirectEditorTest;
     }
 
     private string GetState()

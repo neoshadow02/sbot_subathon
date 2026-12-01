@@ -53,3 +53,8 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Streamer.bot local plugin data, tokens & update downloads
+plugins/
+github_token.txt
+
