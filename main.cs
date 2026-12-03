@@ -5,8 +5,18 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 public class CPHInline
@@ -14,23 +24,34 @@ public class CPHInline
     // =========================================================================
     // CONSTANTS & CONFIGURATION KEYS
     // =========================================================================
-    private const string ScriptVersion = "1.0.0";
+    private const string ScriptVersion = "1.1.0-dev";
+    private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_subathon";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
     private const string GitHubLatestReleaseUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
+    private const string GitHubDevCommitUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits/dev";
     private const string GitHubReleasesFallbackUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases/latest";
+    private const string GitHubDevBranchUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/tree/dev";
+    private const string GitHubDevCommitsListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits?sha=dev&per_page=15";
+    private const string GitHubReleasesListUrl = "https://api.github.com/repos/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases?per_page=10";
+    private const string GitHubDevCommitsWebUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/commits/dev";
+    private const string GitHubReleasesWebUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases";
     private const string GitHubReleaseUrlPrefix = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/";
     private const string GitHubRawFileUrlTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/{1}";
+    private const int MaxChangelogJsonBytes = 512 * 1024;
 
     private const string PluginsRootFolderName = "plugins";
     private const string PluginUpdatesFolderName = "updates";
-    private const string PluginUpdatesVersionFolderName = "version";
     private const string PluginDataFolderName = "data";
+    private const string PluginBackupsFolderName = "backups";
+    private const string PluginSettingsFileName = "settings.json";
     private const string PluginReadmeLinkFileName = "readme.lnk";
     private const string PluginReadmeUrlFallbackFileName = "readme.url";
     private const string GitHubTokenFileName = "github_token.txt";
     private const string GitHubTokenEnvVar = "SBOT_SUBATHON_GITHUB_TOKEN";
+
+    private const int MaxSettingsBackups = 10;
     private const int UpdateCheckIntervalHours = 24;
     private const int ManualUpdateCooldownSeconds = 15;
     private const int UpdateCheckTimeoutMs = 3000;
@@ -74,6 +95,9 @@ public class CPHInline
     private const string VarUpdateAvailable = "SUBATHON_update_available";
     private const string VarLastUpdateCheckIso = "SUBATHON_last_update_check_iso";
     private const string VarLastManualUpdateIso = "SUBATHON_last_manual_update_iso";
+    private const string VarUpdateChannel = "SUBATHON_update_channel";
+    private const string VarInstalledDevSha = "SUBATHON_installed_dev_sha";
+    private const string VarLatestDevSha = "SUBATHON_latest_dev_sha";
 
     // State Constants
     private const string StateStopped = "Stopped";
@@ -81,8 +105,17 @@ public class CPHInline
     private const string StatePaused = "Paused";
     private const string StateEnded = "Ended";
 
-    // Synchronization lock for state transitions & timer ticks (never held during HTTP I/O)
+    // Synchronization locks (never held during HTTP I/O)
     private static readonly object StateLock = new object();
+    private static readonly object SettingsLock = new object();
+
+    private static SubathonSettings CachedSettings;
+    private static DateTime CachedSettingsWriteUtc = DateTime.MinValue;
+    private static string CachedSettingsPath = "";
+    private static Window ActiveSettingsWindow;
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     // Regexes with explicit timeout (ReDoS hardening)
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
@@ -106,6 +139,68 @@ public class CPHInline
         @"^\d+\.\d+(?:\.\d+){0,2}$",
         RegexOptions.Compiled,
         RegexTimeout);
+
+    private static readonly Regex StrictCommitShaRegex = new Regex(
+        @"^[0-9a-fA-F]{7,40}$",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex StrictUpdateFolderRegex = new Regex(
+        @"^(?:\d+\.\d+(?:\.\d+){0,2}|dev-[0-9a-f]{7})$",
+        RegexOptions.Compiled,
+        RegexTimeout);
+
+    private sealed class SubathonSettings
+    {
+        public string TimerId { get; set; } = DefaultTimerId;
+        public string DefaultStartDuration { get; set; } = "2h";
+        public string MaxDurationCap { get; set; } = "";
+        public bool AllowReviveOnAdd { get; set; } = true;
+        public bool AutoPauseOnEnd { get; set; } = false;
+
+        public string AddSubTier1 { get; set; } = "5m";
+        public string AddSubTier2 { get; set; } = "10m";
+        public string AddSubTier3 { get; set; } = "20m";
+        public string AddGiftSub { get; set; } = "5m";
+        public string AddBitsPer100 { get; set; } = "1m";
+        public string AddDonationPerEuro { get; set; } = "1m";
+        public string AddFollow { get; set; } = "0s";
+
+        public string Language { get; set; } = "de";
+        public Dictionary<string, string> CustomMessages { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public string UpdateChannel { get; set; } = DefaultUpdateChannel;
+        public bool CheckForUpdates { get; set; } = true;
+        public bool UpdateNotifyChat { get; set; } = true;
+        public bool DebugLogging { get; set; } = false;
+    }
+
+    private sealed class UpdateCheckResult
+    {
+        public bool Success { get; set; }
+        public string Channel { get; set; }
+        public string CurrentVersion { get; set; }
+        public string RemoteVersion { get; set; }
+        public string TagOrRef { get; set; }
+        public string FolderName { get; set; }
+        public string RemoteSha { get; set; }
+        public bool UpdateAvailable { get; set; }
+        public bool IsDowngrade { get; set; }
+        public string ReleaseUrl { get; set; }
+        public string Message { get; set; }
+    }
+
+    private sealed class UpdateDownloadResult
+    {
+        public bool Success { get; set; }
+        public bool UpToDate { get; set; }
+        public string Channel { get; set; }
+        public string TargetVersion { get; set; }
+        public string FilePath { get; set; }
+        public bool CopiedToClipboard { get; set; }
+        public string ReleaseUrl { get; set; }
+        public string Message { get; set; }
+    }
 
     private static readonly string[] MessageKeys = new string[]
     {
@@ -465,34 +560,52 @@ public class CPHInline
                 }
                 else
                 {
-                    long currentAdded = GetVarLong(AddedTicksKey);
-                    long newAdded = SafeAddTicks(currentAdded, ts.Ticks);
-                    SetVar(AddedTicksKey, newAdded);
-
-                    if (state == StateEnded)
+                    SubathonSettings settings = GetLoadedSettings();
+                    if (state == StateEnded && settings != null && !settings.AllowReviveOnAdd)
                     {
-                        // Revive ended Subathon cleanly with exactly the newly added time remaining
-                        SetVar(StateKey, StateRunning);
-                        SetVar(SessionStartKey, GetUtcNow().Ticks);
-                        StartTimer();
+                        if (!silent)
+                            messageToSend = Msg("langMsgNotRunning", lang);
+                        else
+                            CPH.LogInfo("[Subathon] Ignored AddTime on Ended Subathon (AllowReviveOnAdd is disabled).");
                     }
-                    else if (state == StateRunning)
+                    else
                     {
-                        StartTimer();
-                    }
+                        long currentAdded = GetVarLong(AddedTicksKey);
+                        long newAdded = SafeAddTicks(currentAdded, ts.Ticks);
 
-                    if (!silent)
-                    {
-                        string d = Msg("langDays", lang).Trim();
-                        string shortTime = FormatShort(ts, d);
-                        messageToSend = FormatTemplateWithFallback(
-                            Msg("langMsgTimeAdded", lang),
-                            "%time%",
-                            shortTime,
-                            " " + shortTime + ".");
-                    }
+                        if (settings != null && !string.IsNullOrWhiteSpace(settings.MaxDurationCap) && TryParseTimeString(settings.MaxDurationCap, out TimeSpan capTs) && capTs.Ticks > 0L)
+                        {
+                            if (newAdded > capTs.Ticks)
+                                newAdded = capTs.Ticks;
+                        }
 
-                    UpdateVariablesUnlocked(lang);
+                        SetVar(AddedTicksKey, newAdded);
+
+                        if (state == StateEnded)
+                        {
+                            // Revive ended Subathon cleanly with exactly the newly added time remaining
+                            SetVar(StateKey, StateRunning);
+                            SetVar(SessionStartKey, GetUtcNow().Ticks);
+                            StartTimer();
+                        }
+                        else if (state == StateRunning)
+                        {
+                            StartTimer();
+                        }
+
+                        if (!silent)
+                        {
+                            string d = Msg("langDays", lang).Trim();
+                            string shortTime = FormatShort(ts, d);
+                            messageToSend = FormatTemplateWithFallback(
+                                Msg("langMsgTimeAdded", lang),
+                                "%time%",
+                                shortTime,
+                                " " + shortTime + ".");
+                        }
+
+                        UpdateVariablesUnlocked(lang);
+                    }
                 }
             }
 
@@ -841,8 +954,8 @@ public class CPHInline
             string[] tokens = rawInput.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (tokens.Length > 0 && (tokens[0] == "get" || tokens[0] == "getupdate" || tokens[0] == "download"))
             {
-                ParseUpdateDownloadFlags(rawInput, out bool forceDownload, out bool fullImport);
-                HandleGetUpdateCommand(lang, forceDownload, fullImport);
+                ParseUpdateDownloadFlags(rawInput, out bool forceDownload, out bool fullImport, out string channelOverride);
+                HandleGetUpdateCommand(lang, forceDownload, fullImport, channelOverride);
                 return true;
             }
 
@@ -869,18 +982,59 @@ public class CPHInline
         return true;
     }
 
-    // Trigger: !subathonGetUpdate [force] [full] (Broadcaster / Editor Test only)
+    // =========================================================================
+    // ENTRY POINT: OPEN SETTINGS GUI (WPF Dark Mode)
+    // =========================================================================
+    public bool OpenSettingsGui()
+    {
+        try
+        {
+            if (ActiveSettingsWindow != null)
+            {
+                try
+                {
+                    ActiveSettingsWindow.Dispatcher.Invoke(() =>
+                    {
+                        if (ActiveSettingsWindow.WindowState == WindowState.Minimized)
+                            ActiveSettingsWindow.WindowState = WindowState.Normal;
+                        ActiveSettingsWindow.Activate();
+                        ActiveSettingsWindow.Topmost = true;
+                        ActiveSettingsWindow.Topmost = false;
+                        ActiveSettingsWindow.Focus();
+                    });
+                    return true;
+                }
+                catch
+                {
+                    ActiveSettingsWindow = null;
+                }
+            }
+
+            var uiThread = new Thread(RunSettingsGuiThread);
+            uiThread.SetApartmentState(ApartmentState.STA);
+            uiThread.IsBackground = true;
+            uiThread.Start();
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"[Subathon] Error in OpenSettingsGui: {SanitizeLogText(ex.Message)}");
+        }
+
+        return true;
+    }
+
+    // Trigger: !subathonGetUpdate [force] [full] [stable|dev] (Broadcaster / Editor Test only)
     //   Default: downloads Safe Core-Update (update.sb) with automatic fallback to import.sb
     //   'full':  downloads Full Initial Setup (import.sb)
-    //   Saved to: <Streamer.bot>\plugins\sbot_subathon\updates\version\<version>\update.sb (or import.sb)
+    //   Saved to: <Streamer.bot>\plugins\sbot_subathon\updates\<ver|dev-sha>\update.sb (or import.sb)
     public bool DownloadUpdate()
     {
         try
         {
             string lang = GetLanguage();
             SyncSettingsFromArgs(lang);
-            ParseUpdateDownloadFlags(GetArgString("rawInput"), out bool forceDownload, out bool fullImport);
-            HandleGetUpdateCommand(lang, forceDownload, fullImport);
+            ParseUpdateDownloadFlags(GetArgString("rawInput"), out bool forceDownload, out bool fullImport, out string channelOverride);
+            HandleGetUpdateCommand(lang, forceDownload, fullImport, channelOverride);
         }
         catch (Exception ex)
         {
@@ -890,10 +1044,39 @@ public class CPHInline
         return true;
     }
 
-    private void ParseUpdateDownloadFlags(string rawInput, out bool forceDownload, out bool fullImport)
+    private string NormalizeUpdateChannel(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return DefaultUpdateChannel;
+        string v = raw.Trim().ToLowerInvariant();
+        if (v == "stable" || v == "main" || v == "release")
+            return "stable";
+        if (v == "dev" || v == "beta")
+            return "dev";
+        return DefaultUpdateChannel;
+    }
+
+    private string GetActiveUpdateChannel()
+    {
+        SubathonSettings s = GetLoadedSettings();
+        return NormalizeUpdateChannel(s != null ? s.UpdateChannel : DefaultUpdateChannel);
+    }
+
+    private bool IsSafeCommitSha(string sha)
+    {
+        return !string.IsNullOrEmpty(sha) && StrictCommitShaRegex.IsMatch(sha);
+    }
+
+    private bool IsSafeUpdateFolderName(string folderName)
+    {
+        return !string.IsNullOrEmpty(folderName) && StrictUpdateFolderRegex.IsMatch(folderName);
+    }
+
+    private void ParseUpdateDownloadFlags(string rawInput, out bool forceDownload, out bool fullImport, out string channelOverride)
     {
         forceDownload = false;
         fullImport = false;
+        channelOverride = "";
         if (string.IsNullOrWhiteSpace(rawInput)) return;
         string[] parts = rawInput.ToLowerInvariant().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < parts.Length; i++)
@@ -901,10 +1084,226 @@ public class CPHInline
             string p = parts[i];
             if (p == "force") forceDownload = true;
             else if (p == "full" || p == "all" || p == "init" || p == "initial") fullImport = true;
+            else if (p == "stable" || p == "main" || p == "release") channelOverride = "stable";
+            else if (p == "dev" || p == "beta") channelOverride = "dev";
         }
     }
 
-    private void HandleGetUpdateCommand(string lang, bool forceDownload, bool fullImport = false)
+    private UpdateCheckResult CheckUpdateStatusCore(string channelOverride = null)
+    {
+        string channel = string.IsNullOrWhiteSpace(channelOverride)
+            ? GetActiveUpdateChannel()
+            : NormalizeUpdateChannel(channelOverride);
+
+        SetVar(VarScriptVersion, ScriptVersion);
+        SetVar(VarUpdateChannel, channel);
+        SetVar(VarLastUpdateCheckIso, GetUtcNow().ToString("o", CultureInfo.InvariantCulture));
+
+        var result = new UpdateCheckResult
+        {
+            Success = false,
+            Channel = channel,
+            CurrentVersion = ScriptVersion,
+            RemoteVersion = ScriptVersion,
+            ReleaseUrl = channel == "dev" ? GitHubDevBranchUrl : GitHubReleasesFallbackUrl
+        };
+
+        try
+        {
+            if (channel == "dev")
+            {
+                string json = FetchLatestReleaseJson(GitHubDevCommitUrl, UpdateCheckTimeoutMs);
+                if (string.IsNullOrEmpty(json))
+                {
+                    result.Message = "Keine Antwort von GitHub (dev-Branch).";
+                    return result;
+                }
+
+                JObject obj = JObject.Parse(json);
+                string fullSha = obj["sha"] != null ? obj["sha"].ToString().Trim() : "";
+                if (!IsSafeCommitSha(fullSha))
+                {
+                    result.Message = "Ungültige Commit-SHA vom dev-Branch erhalten.";
+                    return result;
+                }
+
+                string shortSha = fullSha.Substring(0, 7).ToLowerInvariant();
+                string htmlUrl = ValidateReleaseUrl(obj["html_url"] != null ? obj["html_url"].ToString().Trim() : "");
+                if (htmlUrl == GitHubReleasesFallbackUrl)
+                    htmlUrl = GitHubDevBranchUrl;
+
+                string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant();
+                bool isCurrentlyDev = ScriptVersion.IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool updateAvailable = !isCurrentlyDev || string.IsNullOrEmpty(installedSha) || !string.Equals(installedSha, shortSha, StringComparison.OrdinalIgnoreCase);
+
+                SetVar(VarLatestDevSha, shortSha);
+                SetVar(VarLatestVersion, "dev-" + shortSha);
+                SetVar(VarUpdateAvailable, updateAvailable ? "true" : "false");
+
+                result.Success = true;
+                result.RemoteVersion = ScriptVersion + " (" + shortSha + ")";
+                result.TagOrRef = "dev";
+                result.FolderName = "dev-" + shortSha;
+                result.RemoteSha = shortSha;
+                result.UpdateAvailable = updateAvailable;
+                result.IsDowngrade = false;
+                result.ReleaseUrl = htmlUrl;
+                result.Message = updateAvailable
+                    ? $"Dev-Update verfügbar: v{ScriptVersion} ({shortSha})"
+                    : $"Dev-Branch aktuell (Commit {shortSha})";
+                return result;
+            }
+            else
+            {
+                string json = FetchLatestReleaseJson(GitHubLatestReleaseUrl, UpdateCheckTimeoutMs);
+                if (string.IsNullOrEmpty(json))
+                {
+                    result.Message = "Keine Antwort von GitHub (Stable Releases).";
+                    return result;
+                }
+
+                JObject obj = JObject.Parse(json);
+                string tagName = obj["tag_name"] != null ? obj["tag_name"].ToString().Trim() : "";
+                string releaseUrl = ValidateReleaseUrl(obj["html_url"] != null ? obj["html_url"].ToString().Trim() : "");
+                string cleanLatest = NormalizeVersionString(tagName);
+
+                if (!IsSafeTagName(tagName) || !IsSafeCleanVersion(cleanLatest))
+                {
+                    result.Message = "Ungültiger Release-Tag von GitHub erhalten.";
+                    return result;
+                }
+
+                bool isCurrentlyDev = ScriptVersion.IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool updateAvailable = IsNewerVersion(ScriptVersion, cleanLatest);
+                bool isDowngrade = !updateAvailable && (isCurrentlyDev || IsNewerVersion(cleanLatest, ScriptVersion));
+
+                SetVar(VarLatestVersion, cleanLatest);
+                SetVar(VarUpdateAvailable, updateAvailable ? "true" : "false");
+
+                result.Success = true;
+                result.RemoteVersion = cleanLatest;
+                result.TagOrRef = tagName;
+                result.FolderName = cleanLatest;
+                result.UpdateAvailable = updateAvailable;
+                result.IsDowngrade = isDowngrade;
+                result.ReleaseUrl = releaseUrl;
+                result.Message = updateAvailable
+                    ? $"Stable-Update verfügbar: v{cleanLatest}"
+                    : (isDowngrade
+                        ? $"Aktuell auf v{ScriptVersion} (Stable Release: v{cleanLatest} — Rollback möglich)"
+                        : $"Aktuell (v{ScriptVersion}, Stable: v{cleanLatest})");
+                return result;
+            }
+        }
+        catch (Exception ex)
+        {
+            result.Message = "Update-Prüfung fehlgeschlagen: " + SanitizeLogText(ex.Message);
+            return result;
+        }
+    }
+
+    private UpdateDownloadResult DownloadUpdatePackageCore(string channelOverride, bool forceDownload, bool fullImport, bool allowDowngrade)
+    {
+        var dlResult = new UpdateDownloadResult
+        {
+            Success = false,
+            Channel = string.IsNullOrWhiteSpace(channelOverride) ? GetActiveUpdateChannel() : NormalizeUpdateChannel(channelOverride),
+            TargetVersion = ScriptVersion
+        };
+
+        UpdateCheckResult check = CheckUpdateStatusCore(dlResult.Channel);
+        if (!check.Success)
+        {
+            dlResult.Message = check.Message;
+            return dlResult;
+        }
+
+        dlResult.TargetVersion = check.RemoteVersion;
+        dlResult.ReleaseUrl = check.ReleaseUrl;
+
+        bool canProceed = check.UpdateAvailable || forceDownload || (allowDowngrade && check.IsDowngrade);
+        if (!canProceed)
+        {
+            dlResult.UpToDate = true;
+            dlResult.Message = check.Message;
+            return dlResult;
+        }
+
+        if (!IsSafeUpdateFolderName(check.FolderName))
+        {
+            dlResult.Message = "Ungültiger Zielordnername.";
+            return dlResult;
+        }
+
+        string targetFileKind = fullImport ? "import" : "update";
+        string rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(check.TagOrRef), targetFileKind + ".sb");
+        string importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
+
+        if (string.IsNullOrEmpty(importContent) && !fullImport)
+        {
+            CPH.LogInfo($"[Subathon] No update.sb found for {SanitizeLogText(check.TagOrRef)}, falling back to full import.sb.");
+            targetFileKind = "import";
+            rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(check.TagOrRef), "import.sb");
+            importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
+        }
+
+        if (string.IsNullOrEmpty(importContent))
+        {
+            dlResult.Message = $"Download von {targetFileKind}.sb fehlgeschlagen.";
+            return dlResult;
+        }
+
+        importContent = importContent.Trim();
+        if (!ValidateStreamerBotImportPayload(importContent, out string validationError))
+        {
+            dlResult.Message = "Integritätsprüfung fehlgeschlagen: " + validationError;
+            return dlResult;
+        }
+
+        EnsurePluginDirectoryAndReadmeLink();
+
+        string updatesBaseDir = Path.GetFullPath(GetUpdateOutputDirectory());
+        string versionDir = Path.GetFullPath(GetUpdateVersionDirectory(check.FolderName));
+        string updatesBasePrefix = updatesBaseDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+            ? updatesBaseDir
+            : updatesBaseDir + Path.DirectorySeparatorChar;
+        if (!versionDir.StartsWith(updatesBasePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            dlResult.Message = "Sicherheitsabbruch: Zielordner außerhalb des Update-Verzeichnisses.";
+            return dlResult;
+        }
+
+        Directory.CreateDirectory(versionDir);
+        string fileName = targetFileKind == "update" ? "update.sb" : "import.sb";
+        string filePath = Path.GetFullPath(Path.Combine(versionDir, fileName));
+
+        string expectedPrefix = versionDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+            ? versionDir
+            : versionDir + Path.DirectorySeparatorChar;
+        if (!filePath.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            dlResult.Message = "Sicherheitsabbruch: Zieldatei außerhalb des Versionsordners.";
+            return dlResult;
+        }
+
+        File.WriteAllText(filePath, importContent, Encoding.ASCII);
+
+        if (check.Channel == "dev" && !string.IsNullOrEmpty(check.RemoteSha))
+            SetVar(VarInstalledDevSha, check.RemoteSha);
+
+        bool copiedToClipboard = TryCopyToClipboard(importContent);
+        CPH.LogInfo($"[Subathon] Downloaded {check.RemoteVersion} {targetFileKind}.sb to '{SanitizeLogText(filePath)}' (clipboard: {copiedToClipboard}).");
+
+        dlResult.Success = true;
+        dlResult.FilePath = filePath;
+        dlResult.CopiedToClipboard = copiedToClipboard;
+        dlResult.Message = copiedToClipboard
+            ? $"Heruntergeladen & in Zwischenablage kopiert: {FormatChatSafePath(filePath, false)}"
+            : $"Heruntergeladen: {FormatChatSafePath(filePath, false)}";
+        return dlResult;
+    }
+
+    private void HandleGetUpdateCommand(string lang, bool forceDownload, bool fullImport = false, string channelOverride = "")
     {
         if (!HasBroadcasterPermission(out string userName))
         {
@@ -912,140 +1311,35 @@ public class CPHInline
             return;
         }
 
-        string cleanLatest = ScriptVersion;
-        try
+        bool allowDowngrade = string.Equals(channelOverride, "stable", StringComparison.OrdinalIgnoreCase);
+        UpdateDownloadResult dl = DownloadUpdatePackageCore(channelOverride, forceDownload, fullImport, allowDowngrade);
+
+        if (dl.UpToDate)
         {
-            string json = FetchLatestReleaseJson(GitHubLatestReleaseUrl, UpdateCheckTimeoutMs);
-            if (string.IsNullOrEmpty(json))
-            {
-                CPH.LogWarn("[Subathon] Update download aborted: could not query GitHub latest release.");
-                SafeSendMessage(Msg("langMsgUpdateCheckFailed", lang).Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            JObject obj = JObject.Parse(json);
-            string tagName = obj["tag_name"] != null ? obj["tag_name"].ToString().Trim() : "";
-            string rawReleaseUrl = obj["html_url"] != null ? obj["html_url"].ToString().Trim() : "";
-            string releaseUrl = ValidateReleaseUrl(rawReleaseUrl);
-
-            cleanLatest = NormalizeVersionString(tagName);
-            if (!IsSafeTagName(tagName) || !IsSafeCleanVersion(cleanLatest))
-            {
-                CPH.LogWarn($"[Subathon] Update download aborted: invalid tag_name '{SanitizeLogText(tagName)}' from GitHub.");
-                SafeSendMessage(
-                    Msg("langMsgUpdateDownloadFailed", lang)
-                        .Replace("%latestVersion%", ScriptVersion)
-                        .Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            bool updateAvailable = IsNewerVersion(ScriptVersion, cleanLatest);
-            SetVar(VarScriptVersion, ScriptVersion);
-            SetVar(VarLatestVersion, cleanLatest);
-            SetVar(VarUpdateAvailable, updateAvailable ? "true" : "false");
-            SetVar(VarLastUpdateCheckIso, GetUtcNow().ToString("o", CultureInfo.InvariantCulture));
-
-            if (!updateAvailable && !forceDownload)
-            {
-                SafeSendMessage(
-                    Msg("langMsgUpdateUpToDate", lang)
-                        .Replace("%currentVersion%", ScriptVersion)
-                        .Replace("%latestVersion%", cleanLatest)
-                        .Replace("%url%", releaseUrl));
-                return;
-            }
-
-            // Default: download Safe Core-Update (update.sb) that preserves user Settings/Triggers.
-            // Automatic fallback to full import.sb if release has no update.sb, or when 'full' is requested.
-            string targetFileKind = fullImport ? "import" : "update";
-            string rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(tagName), targetFileKind + ".sb");
-            string importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
-
-            if (string.IsNullOrEmpty(importContent) && !fullImport)
-            {
-                CPH.LogInfo($"[Subathon] No update.sb found for {SanitizeLogText(tagName)}, falling back to full import.sb.");
-                targetFileKind = "import";
-                rawUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(tagName), "import.sb");
-                importContent = DownloadImportString(rawUrl, UpdateDownloadTimeoutMs);
-            }
-
-            if (string.IsNullOrEmpty(importContent))
-            {
-                CPH.LogError($"[Subathon] Failed to download {targetFileKind}.sb from {SanitizeLogText(rawUrl)}");
-                SafeSendMessage(
-                    Msg("langMsgUpdateDownloadFailed", lang)
-                        .Replace("%latestVersion%", cleanLatest)
-                        .Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            importContent = importContent.Trim();
-            if (!ValidateStreamerBotImportPayload(importContent, out string validationError))
-            {
-                CPH.LogError($"[Subathon] Downloaded {targetFileKind}.sb failed integrity check: {SanitizeLogText(validationError)}");
-                SafeSendMessage(
-                    Msg("langMsgUpdateDownloadFailed", lang)
-                        .Replace("%latestVersion%", cleanLatest)
-                        .Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            EnsurePluginDirectoryAndReadmeLink();
-
-            string updatesBaseDir = Path.GetFullPath(GetUpdateOutputDirectory());
-            string versionDir = Path.GetFullPath(GetUpdateVersionDirectory(cleanLatest));
-            string updatesBasePrefix = updatesBaseDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
-                ? updatesBaseDir
-                : updatesBaseDir + Path.DirectorySeparatorChar;
-            if (!versionDir.StartsWith(updatesBasePrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                CPH.LogError("[Subathon] Update download aborted: resolved version directory escaped updates directory.");
-                SafeSendMessage(
-                    Msg("langMsgUpdateDownloadFailed", lang)
-                        .Replace("%latestVersion%", cleanLatest)
-                        .Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            Directory.CreateDirectory(versionDir);
-            string fileName = targetFileKind == "update" ? "update.sb" : "import.sb";
-            string filePath = Path.GetFullPath(Path.Combine(versionDir, fileName));
-
-            // Path traversal guard: verify canonical path stays strictly inside versionDir
-            string expectedPrefix = versionDir.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
-                ? versionDir
-                : versionDir + Path.DirectorySeparatorChar;
-            if (!filePath.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                CPH.LogError("[Subathon] Update download aborted: resolved path escaped version directory.");
-                SafeSendMessage(
-                    Msg("langMsgUpdateDownloadFailed", lang)
-                        .Replace("%latestVersion%", cleanLatest)
-                        .Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            File.WriteAllText(filePath, importContent, Encoding.ASCII);
-
-            bool copiedToClipboard = TryCopyToClipboard(importContent);
-            CPH.LogInfo($"[Subathon] Downloaded v{cleanLatest} {targetFileKind}.sb to '{SanitizeLogText(filePath)}' (clipboard: {copiedToClipboard}).");
-
-            string templateKey = copiedToClipboard ? "langMsgUpdateDownloadSuccess" : "langMsgUpdateDownloadFileOnly";
             SafeSendMessage(
-                Msg(templateKey, lang)
-                    .Replace("%latestVersion%", cleanLatest)
+                Msg("langMsgUpdateUpToDate", lang)
                     .Replace("%currentVersion%", ScriptVersion)
-                    .Replace("%filePath%", FormatChatSafePath(filePath, false))
-                    .Replace("%url%", releaseUrl));
+                    .Replace("%latestVersion%", dl.TargetVersion)
+                    .Replace("%url%", dl.ReleaseUrl ?? GitHubReleasesFallbackUrl));
+            return;
         }
-        catch (Exception ex)
+
+        if (!dl.Success)
         {
-            CPH.LogError($"[Subathon] Update download error: {SanitizeLogText(ex.Message)}");
             SafeSendMessage(
                 Msg("langMsgUpdateDownloadFailed", lang)
-                    .Replace("%latestVersion%", cleanLatest)
+                    .Replace("%latestVersion%", dl.TargetVersion ?? ScriptVersion)
                     .Replace("%currentVersion%", ScriptVersion));
+            return;
         }
+
+        string templateKey = dl.CopiedToClipboard ? "langMsgUpdateDownloadSuccess" : "langMsgUpdateDownloadFileOnly";
+        SafeSendMessage(
+            Msg(templateKey, lang)
+                .Replace("%latestVersion%", dl.TargetVersion)
+                .Replace("%currentVersion%", ScriptVersion)
+                .Replace("%filePath%", FormatChatSafePath(dl.FilePath, false))
+                .Replace("%url%", dl.ReleaseUrl ?? GitHubReleasesFallbackUrl));
     }
 
     private bool IsManualUpdateRateLimited()
@@ -1064,7 +1358,8 @@ public class CPHInline
     {
         try
         {
-            if (!IsConfigBoolTrue("subathonCheckForUpdates", VarCheckForUpdates, true))
+            SubathonSettings s = GetLoadedSettings();
+            if (s != null && !s.CheckForUpdates)
                 return;
 
             string rawLastCheck = GetGlobalStringRaw(VarLastUpdateCheckIso);
@@ -1084,70 +1379,40 @@ public class CPHInline
 
     private void RunUpdateCheck(string lang, bool isManualCommand)
     {
-        SetVar(VarScriptVersion, ScriptVersion);
-        SetVar(VarLastUpdateCheckIso, GetUtcNow().ToString("o", CultureInfo.InvariantCulture));
-
-        try
+        UpdateCheckResult check = CheckUpdateStatusCore();
+        if (!check.Success)
         {
-            string json = FetchLatestReleaseJson(GitHubLatestReleaseUrl, UpdateCheckTimeoutMs);
-            if (string.IsNullOrEmpty(json))
-            {
-                CPH.LogWarn($"[Subathon] Update check failed (no response from GitHub). Current version: v{ScriptVersion}");
-                if (isManualCommand)
-                    SafeSendMessage(Msg("langMsgUpdateCheckFailed", lang).Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            JObject obj = JObject.Parse(json);
-            string tagName = obj["tag_name"] != null ? obj["tag_name"].ToString().Trim() : "";
-            string rawReleaseUrl = obj["html_url"] != null ? obj["html_url"].ToString().Trim() : "";
-            string releaseUrl = ValidateReleaseUrl(rawReleaseUrl);
-
-            string cleanLatest = NormalizeVersionString(tagName);
-            if (!IsSafeCleanVersion(cleanLatest))
-            {
-                CPH.LogWarn($"[Subathon] Update check returned invalid tag_name '{SanitizeLogText(tagName)}'. Current version: v{ScriptVersion}");
-                if (isManualCommand)
-                    SafeSendMessage(Msg("langMsgUpdateCheckFailed", lang).Replace("%currentVersion%", ScriptVersion));
-                return;
-            }
-
-            bool updateAvailable = IsNewerVersion(ScriptVersion, cleanLatest);
-            SetVar(VarLatestVersion, cleanLatest);
-            SetVar(VarUpdateAvailable, updateAvailable ? "true" : "false");
-
-            if (updateAvailable)
-            {
-                CPH.LogWarn($"[Subathon] Update available! Current: v{ScriptVersion} -> Latest: v{cleanLatest} | {releaseUrl}");
-
-                bool notifyChat = isManualCommand || IsConfigBoolTrue("subathonUpdateNotifyChat", VarUpdateNotifyChat, true);
-                if (notifyChat)
-                {
-                    SafeSendMessage(
-                        Msg("langMsgUpdateAvailable", lang)
-                            .Replace("%currentVersion%", ScriptVersion)
-                            .Replace("%latestVersion%", cleanLatest)
-                            .Replace("%url%", releaseUrl));
-                }
-            }
-            else
-            {
-                CPH.LogInfo($"[Subathon] Up to date (v{ScriptVersion}, latest release: v{cleanLatest}).");
-                if (isManualCommand)
-                {
-                    SafeSendMessage(
-                        Msg("langMsgUpdateUpToDate", lang)
-                            .Replace("%currentVersion%", ScriptVersion)
-                            .Replace("%latestVersion%", cleanLatest)
-                            .Replace("%url%", releaseUrl));
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            CPH.LogWarn($"[Subathon] Update check failed: {SanitizeLogText(ex.Message)}");
+            CPH.LogWarn($"[Subathon] Update check failed: {SanitizeLogText(check.Message)}");
             if (isManualCommand)
                 SafeSendMessage(Msg("langMsgUpdateCheckFailed", lang).Replace("%currentVersion%", ScriptVersion));
+            return;
+        }
+
+        if (check.UpdateAvailable)
+        {
+            CPH.LogWarn($"[Subathon] Update available! Current: v{ScriptVersion} -> Latest: {check.RemoteVersion} | {check.ReleaseUrl}");
+            SubathonSettings s = GetLoadedSettings();
+            bool notifyChat = isManualCommand || (s == null || s.UpdateNotifyChat);
+            if (notifyChat)
+            {
+                SafeSendMessage(
+                    Msg("langMsgUpdateAvailable", lang)
+                        .Replace("%currentVersion%", ScriptVersion)
+                        .Replace("%latestVersion%", check.RemoteVersion)
+                        .Replace("%url%", check.ReleaseUrl));
+            }
+        }
+        else
+        {
+            CPH.LogInfo($"[Subathon] Up to date ({check.Message}).");
+            if (isManualCommand)
+            {
+                SafeSendMessage(
+                    Msg("langMsgUpdateUpToDate", lang)
+                        .Replace("%currentVersion%", ScriptVersion)
+                        .Replace("%latestVersion%", check.RemoteVersion)
+                        .Replace("%url%", check.ReleaseUrl));
+            }
         }
     }
 
@@ -1179,14 +1444,24 @@ public class CPHInline
         return Path.Combine(GetPluginRootDirectory(), PluginUpdatesFolderName);
     }
 
-    protected virtual string GetUpdateVersionDirectory(string cleanVersion)
+    protected virtual string GetUpdateVersionDirectory(string folderName)
     {
-        return Path.Combine(Path.Combine(GetUpdateOutputDirectory(), PluginUpdatesVersionFolderName), cleanVersion);
+        return Path.Combine(GetUpdateOutputDirectory(), folderName);
     }
 
     protected virtual string GetDataDirectory()
     {
         return Path.Combine(GetPluginRootDirectory(), PluginDataFolderName);
+    }
+
+    protected virtual string GetSettingsFilePath()
+    {
+        return Path.Combine(GetDataDirectory(), PluginSettingsFileName);
+    }
+
+    protected virtual string GetBackupsDirectory()
+    {
+        return Path.Combine(GetDataDirectory(), PluginBackupsFolderName);
     }
 
     private void EnsurePluginDirectoryAndReadmeLink()
@@ -1802,6 +2077,10 @@ public class CPHInline
 
     private string GetStoredLanguageFast()
     {
+        SubathonSettings s = GetLoadedSettings();
+        if (s != null && !string.IsNullOrEmpty(s.Language))
+            return NormalizeLanguage(s.Language);
+
         string globalLang = GetGlobalStringRaw(VarLanguage);
         if (!string.IsNullOrEmpty(globalLang))
             return NormalizeLanguage(globalLang);
@@ -1876,6 +2155,10 @@ public class CPHInline
         string normalized = NormalizeLanguage(lang);
         if (normalized == "custom")
         {
+            SubathonSettings s = GetLoadedSettings();
+            if (s != null && s.CustomMessages != null && s.CustomMessages.TryGetValue(key, out string jsonVal) && !string.IsNullOrEmpty(jsonVal))
+                return jsonVal;
+
             string argVal = GetArgStringRaw(key);
             if (!string.IsNullOrEmpty(argVal))
             {
@@ -2575,5 +2858,1606 @@ public class CPHInline
     private string FormatShort(TimeSpan ts, string strDays)
     {
         return $"{ts.Days} {strDays} {ts.Hours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}";
+    }
+
+    // =========================================================================
+    // JSON SETTINGS PERSISTENCE (Atomic Write + 10-Backup Rotation + Legacy Guard)
+    // =========================================================================
+    private SubathonSettings GetLoadedSettings()
+    {
+        lock (SettingsLock)
+        {
+            string settingsPath = GetSettingsFilePath();
+            try
+            {
+                if (File.Exists(settingsPath))
+                {
+                    DateTime writeUtc = File.GetLastWriteTimeUtc(settingsPath);
+                    if (CachedSettings != null &&
+                        string.Equals(CachedSettingsPath, settingsPath, StringComparison.OrdinalIgnoreCase) &&
+                        writeUtc == CachedSettingsWriteUtc)
+                    {
+                        return CachedSettings;
+                    }
+
+                    string json = File.ReadAllText(settingsPath, Encoding.UTF8);
+                    SubathonSettings loaded = JsonConvert.DeserializeObject<SubathonSettings>(json);
+                    CachedSettings = NormalizeSettings(loaded);
+                    CachedSettingsWriteUtc = writeUtc;
+                    CachedSettingsPath = settingsPath;
+                    return CachedSettings;
+                }
+            }
+            catch (Exception ex)
+            {
+                CPH.LogWarn($"[Subathon] Could not read settings.json: {SanitizeLogText(ex.Message)}");
+            }
+
+            if (CachedSettings != null && string.Equals(CachedSettingsPath, settingsPath, StringComparison.OrdinalIgnoreCase))
+                return CachedSettings;
+
+            SubathonSettings initial = HasLegacySettings() ? BuildSettingsFromLegacyState() : NormalizeSettings(new SubathonSettings());
+            SaveSettingsWithBackupInternal(initial, createBackup: false);
+            return CachedSettings ?? initial;
+        }
+    }
+
+    private SubathonSettings NormalizeSettings(SubathonSettings s)
+    {
+        if (s == null)
+            s = new SubathonSettings();
+
+        s.TimerId = string.IsNullOrWhiteSpace(s.TimerId) ? DefaultTimerId : s.TimerId.Trim();
+        s.DefaultStartDuration = string.IsNullOrWhiteSpace(s.DefaultStartDuration) ? "2h" : s.DefaultStartDuration.Trim();
+        s.MaxDurationCap = s.MaxDurationCap != null ? s.MaxDurationCap.Trim() : "";
+
+        s.AddSubTier1 = string.IsNullOrWhiteSpace(s.AddSubTier1) ? "5m" : s.AddSubTier1.Trim();
+        s.AddSubTier2 = string.IsNullOrWhiteSpace(s.AddSubTier2) ? "10m" : s.AddSubTier2.Trim();
+        s.AddSubTier3 = string.IsNullOrWhiteSpace(s.AddSubTier3) ? "20m" : s.AddSubTier3.Trim();
+        s.AddGiftSub = string.IsNullOrWhiteSpace(s.AddGiftSub) ? "5m" : s.AddGiftSub.Trim();
+        s.AddBitsPer100 = string.IsNullOrWhiteSpace(s.AddBitsPer100) ? "1m" : s.AddBitsPer100.Trim();
+        s.AddDonationPerEuro = string.IsNullOrWhiteSpace(s.AddDonationPerEuro) ? "1m" : s.AddDonationPerEuro.Trim();
+        s.AddFollow = string.IsNullOrWhiteSpace(s.AddFollow) ? "0s" : s.AddFollow.Trim();
+
+        s.Language = NormalizeLanguage(s.Language);
+        if (s.CustomMessages == null)
+            s.CustomMessages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        else
+            s.CustomMessages = new Dictionary<string, string>(s.CustomMessages, StringComparer.OrdinalIgnoreCase);
+
+        s.UpdateChannel = NormalizeUpdateChannel(s.UpdateChannel);
+        return s;
+    }
+
+    private bool HasLegacySettings()
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarLanguage))) return true;
+            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarTimerId))) return true;
+            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarCheckForUpdates))) return true;
+            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarUpdateNotifyChat))) return true;
+
+            for (int i = 0; i < MessageKeys.Length; i++)
+            {
+                string key = MessageKeys[i];
+                string val = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+                if (!string.IsNullOrEmpty(val) && !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal))
+                    return true;
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    private SubathonSettings BuildSettingsFromLegacyState()
+    {
+        var s = new SubathonSettings();
+        string lang = GetGlobalStringRaw(VarLanguage);
+        if (!string.IsNullOrWhiteSpace(lang)) s.Language = NormalizeLanguage(lang);
+
+        string timerId = GetGlobalStringRaw(VarTimerId);
+        if (!string.IsNullOrWhiteSpace(timerId)) s.TimerId = timerId.Trim();
+
+        string chkUpd = GetGlobalStringRaw(VarCheckForUpdates).Trim().ToLowerInvariant();
+        if (chkUpd == "false" || chkUpd == "0" || chkUpd == "no") s.CheckForUpdates = false;
+        else if (chkUpd == "true" || chkUpd == "1" || chkUpd == "yes") s.CheckForUpdates = true;
+
+        string notifyUpd = GetGlobalStringRaw(VarUpdateNotifyChat).Trim().ToLowerInvariant();
+        if (notifyUpd == "false" || notifyUpd == "0" || notifyUpd == "no") s.UpdateNotifyChat = false;
+        else if (notifyUpd == "true" || notifyUpd == "1" || notifyUpd == "yes") s.UpdateNotifyChat = true;
+
+        string updChan = GetGlobalStringRaw(VarUpdateChannel);
+        if (!string.IsNullOrWhiteSpace(updChan)) s.UpdateChannel = NormalizeUpdateChannel(updChan);
+
+        for (int i = 0; i < MessageKeys.Length; i++)
+        {
+            string key = MessageKeys[i];
+            string val = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+            if (!string.IsNullOrEmpty(val) && !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal))
+                s.CustomMessages[key] = val;
+        }
+
+        return NormalizeSettings(s);
+    }
+
+    private bool SaveSettingsWithBackup(SubathonSettings settings, bool createBackup = true)
+    {
+        lock (SettingsLock)
+        {
+            return SaveSettingsWithBackupInternal(settings, createBackup);
+        }
+    }
+
+    private bool SaveSettingsWithBackupInternal(SubathonSettings settings, bool createBackup)
+    {
+        try
+        {
+            SubathonSettings normalized = NormalizeSettings(settings);
+            EnsurePluginDirectoryAndReadmeLink();
+
+            string dataDir = Path.GetFullPath(GetDataDirectory());
+            Directory.CreateDirectory(dataDir);
+
+            string settingsPath = Path.GetFullPath(GetSettingsFilePath());
+            if (createBackup && File.Exists(settingsPath))
+            {
+                string backupsDir = Path.GetFullPath(GetBackupsDirectory());
+                Directory.CreateDirectory(backupsDir);
+                string stamp = GetUtcNow().ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
+                string backupPath = Path.Combine(backupsDir, "settings_" + stamp + ".json");
+                File.Copy(settingsPath, backupPath, true);
+                RotateSettingsBackups(backupsDir);
+            }
+
+            string json = JsonConvert.SerializeObject(normalized, Formatting.Indented);
+            string tmpPath = settingsPath + ".tmp";
+            File.WriteAllText(tmpPath, json, new UTF8Encoding(false));
+            if (File.Exists(settingsPath))
+                File.Replace(tmpPath, settingsPath, null);
+            else
+                File.Move(tmpPath, settingsPath);
+
+            CachedSettings = normalized;
+            CachedSettingsPath = settingsPath;
+            CachedSettingsWriteUtc = File.GetLastWriteTimeUtc(settingsPath);
+
+            SetVar(VarLanguage, normalized.Language);
+            SetVar(VarTimerId, normalized.TimerId);
+            SetVar(VarCheckForUpdates, normalized.CheckForUpdates ? "true" : "false");
+            SetVar(VarUpdateNotifyChat, normalized.UpdateNotifyChat ? "true" : "false");
+            SetVar(VarUpdateChannel, normalized.UpdateChannel);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            CPH.LogError($"[Subathon] Could not save settings.json: {SanitizeLogText(ex.Message)}");
+            return false;
+        }
+    }
+
+    private void RotateSettingsBackups(string backupsDir)
+    {
+        try
+        {
+            string[] files = Directory.GetFiles(backupsDir, "settings_*.json");
+            if (files.Length <= MaxSettingsBackups)
+                return;
+
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            int toDelete = files.Length - MaxSettingsBackups;
+            for (int i = 0; i < toDelete; i++)
+            {
+                try { File.Delete(files[i]); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    // =========================================================================
+    // CHANGELOG FETCHER (GitHub Dev Commits & Releases)
+    // =========================================================================
+    private sealed class ChangelogEntry
+    {
+        public string Badge { get; set; }
+        public string BadgeBg { get; set; }
+        public string BadgeFg { get; set; }
+        public string Title { get; set; }
+        public string RefLabel { get; set; }
+        public string DateLabel { get; set; }
+        public string Url { get; set; }
+    }
+
+    private List<ChangelogEntry> FetchRepositoryChangelog(string mode, out string errorMsg)
+    {
+        errorMsg = "";
+        var list = new List<ChangelogEntry>();
+        bool isReleases = string.Equals(mode, "releases", StringComparison.OrdinalIgnoreCase);
+        string apiUrl = isReleases ? GitHubReleasesListUrl : GitHubDevCommitsListUrl;
+
+        try
+        {
+            string json = HttpGetBounded(apiUrl, "api.github.com", "application/vnd.github+json", UpdateDownloadTimeoutMs, MaxChangelogJsonBytes);
+            if (string.IsNullOrEmpty(json))
+            {
+                errorMsg = "Keine Antwort von GitHub.";
+                return list;
+            }
+
+            JArray arr = JArray.Parse(json);
+            for (int i = 0; i < arr.Count; i++)
+            {
+                JObject item = arr[i] as JObject;
+                if (item == null) continue;
+
+                if (isReleases)
+                {
+                    string tag = item["tag_name"] != null ? item["tag_name"].ToString().Trim() : "";
+                    string name = item["name"] != null ? item["name"].ToString().Trim() : tag;
+                    string pub = item["published_at"] != null ? item["published_at"].ToString().Trim() : "";
+                    string url = ValidateReleaseUrl(item["html_url"] != null ? item["html_url"].ToString().Trim() : "");
+                    string dateStr = TryParseIsoUtc(pub, out DateTime dt) ? dt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) : pub;
+
+                    list.Add(new ChangelogEntry
+                    {
+                        Badge = "RELEASE",
+                        BadgeBg = "#142B20",
+                        BadgeFg = "#4ADE80",
+                        Title = string.IsNullOrWhiteSpace(name) ? tag : name,
+                        RefLabel = tag,
+                        DateLabel = dateStr,
+                        Url = url
+                    });
+                }
+                else
+                {
+                    string sha = item["sha"] != null ? item["sha"].ToString().Trim() : "";
+                    string shortSha = sha.Length >= 7 ? sha.Substring(0, 7) : sha;
+                    JObject commit = item["commit"] as JObject;
+                    string msg = commit != null && commit["message"] != null ? commit["message"].ToString() : "";
+                    string firstLine = msg.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Length > 0
+                        ? msg.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim()
+                        : "(kein Titel)";
+                    string rawDate = "";
+                    if (commit != null && commit["author"] is JObject author && author["date"] != null)
+                        rawDate = author["date"].ToString().Trim();
+                    string dateStr = TryParseIsoUtc(rawDate, out DateTime dt) ? dt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture) : rawDate;
+                    string url = ValidateReleaseUrl(item["html_url"] != null ? item["html_url"].ToString().Trim() : "");
+
+                    string lower = firstLine.ToLowerInvariant();
+                    string badge = "CHORE";
+                    string bg = "#252532";
+                    string fg = "#A0A0B8";
+                    if (lower.StartsWith("fix") || lower.Contains("bug"))
+                    {
+                        badge = "FIX"; bg = "#2E161B"; fg = "#F87171";
+                    }
+                    else if (lower.StartsWith("feat") || lower.StartsWith("add"))
+                    {
+                        badge = "FEAT"; bg = "#25183B"; fg = "#C49BFF";
+                    }
+                    else if (lower.StartsWith("improve") || lower.StartsWith("refactor") || lower.StartsWith("perf"))
+                    {
+                        badge = "IMPROVE"; bg = "#2E2414"; fg = "#FCD34D";
+                    }
+
+                    list.Add(new ChangelogEntry
+                    {
+                        Badge = badge,
+                        BadgeBg = bg,
+                        BadgeFg = fg,
+                        Title = firstLine,
+                        RefLabel = shortSha,
+                        DateLabel = dateStr,
+                        Url = url
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMsg = "Fehler beim Laden des Changelogs: " + SanitizeLogText(ex.Message);
+        }
+
+        return list;
+    }
+
+    // =========================================================================
+    // NATIVE WPF + XAML DARK-MODE SETTINGS GUI
+    // =========================================================================
+    private void RunSettingsGuiThread()
+    {
+        try
+        {
+            Window win = BuildSettingsWindow();
+            ActiveSettingsWindow = win;
+            win.Closed += (s, e) =>
+            {
+                ActiveSettingsWindow = null;
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            };
+            win.Show();
+            Dispatcher.Run();
+        }
+        catch (Exception ex)
+        {
+            ActiveSettingsWindow = null;
+            CPH.LogError($"[Subathon] Settings GUI error: {SanitizeLogText(ex.Message)}");
+        }
+    }
+
+    private static void EnableDarkTitleBar(Window win)
+    {
+        try
+        {
+            IntPtr hwnd = new WindowInteropHelper(win).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int useDark = 1;
+            if (DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int)) != 0)
+                DwmSetWindowAttribute(hwnd, 19, ref useDark, sizeof(int));
+        }
+        catch { }
+    }
+
+    private static ImageSource CreateSubathonWindowIcon()
+    {
+        try
+        {
+            var dv = new DrawingVisual();
+            using (DrawingContext dc = dv.RenderOpen())
+            {
+                var bgBrush = new SolidColorBrush(Color.FromRgb(0x91, 0x46, 0xFF));
+                var faceBrush = new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x23));
+                var ringPen = new Pen(new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF8)), 2.2);
+                var handPen = new Pen(new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80)), 2.2);
+                handPen.StartLineCap = PenLineCap.Round;
+                handPen.EndLineCap = PenLineCap.Round;
+
+                dc.DrawRoundedRectangle(bgBrush, null, new Rect(1, 1, 30, 30), 7, 7);
+                dc.DrawEllipse(faceBrush, ringPen, new Point(16, 17), 9.5, 9.5);
+                dc.DrawLine(ringPen, new Point(13, 5.5), new Point(19, 5.5));
+                dc.DrawLine(handPen, new Point(16, 17), new Point(16, 11.5));
+                dc.DrawLine(handPen, new Point(16, 17), new Point(21, 17));
+            }
+
+            var rtb = new RenderTargetBitmap(32, 32, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(dv);
+            rtb.Freeze();
+            return rtb;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string BuildSettingsXaml()
+    {
+        return @"<Window xmlns=""http://schemas.microsoft.com/winfx/2006/xaml/presentation""
+        xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml""
+        Title=""Subathon Settings""
+        Width=""1040"" Height=""680"" MinWidth=""980"" MinHeight=""640""
+        WindowStartupLocation=""CenterScreen""
+        Background=""#1C1C23"" Foreground=""#F0F0F8"" FontFamily=""Segoe UI"" FontSize=""13"">
+  <Window.Resources>
+    <SolidColorBrush x:Key=""BgWindow"" Color=""#1C1C23""/>
+    <SolidColorBrush x:Key=""BgBar"" Color=""#16161C""/>
+    <SolidColorBrush x:Key=""BgNav"" Color=""#191920""/>
+    <SolidColorBrush x:Key=""BgCard"" Color=""#23232D""/>
+    <SolidColorBrush x:Key=""BgInput"" Color=""#17171E""/>
+    <SolidColorBrush x:Key=""BorderSubtle"" Color=""#323242""/>
+    <SolidColorBrush x:Key=""BorderInput"" Color=""#3A3A4C""/>
+    <SolidColorBrush x:Key=""AccentPurple"" Color=""#9146FF""/>
+    <SolidColorBrush x:Key=""AccentPurpleHover"" Color=""#A970FF""/>
+    <SolidColorBrush x:Key=""TextPrimary"" Color=""#F0F0F8""/>
+    <SolidColorBrush x:Key=""TextMuted"" Color=""#9A9AB0""/>
+
+    <Style x:Key=""CardStyle"" TargetType=""Border"">
+      <Setter Property=""Background"" Value=""{StaticResource BgCard}""/>
+      <Setter Property=""BorderBrush"" Value=""{StaticResource BorderSubtle}""/>
+      <Setter Property=""BorderThickness"" Value=""1""/>
+      <Setter Property=""CornerRadius"" Value=""8""/>
+      <Setter Property=""Padding"" Value=""16,14""/>
+    </Style>
+
+    <Style x:Key=""CardTitleStyle"" TargetType=""TextBlock"">
+      <Setter Property=""Foreground"" Value=""#D7C2FF""/>
+      <Setter Property=""FontWeight"" Value=""Bold""/>
+      <Setter Property=""FontSize"" Value=""12.5""/>
+      <Setter Property=""Margin"" Value=""0,0,0,8""/>
+    </Style>
+
+    <Style x:Key=""HintStyle"" TargetType=""TextBlock"">
+      <Setter Property=""Foreground"" Value=""{StaticResource TextMuted}""/>
+      <Setter Property=""FontSize"" Value=""11""/>
+      <Setter Property=""TextWrapping"" Value=""Wrap""/>
+    </Style>
+
+    <Style x:Key=""DarkTextBox"" TargetType=""TextBox"">
+      <Setter Property=""Background"" Value=""{StaticResource BgInput}""/>
+      <Setter Property=""Foreground"" Value=""{StaticResource TextPrimary}""/>
+      <Setter Property=""CaretBrush"" Value=""#A970FF""/>
+      <Setter Property=""BorderBrush"" Value=""{StaticResource BorderInput}""/>
+      <Setter Property=""BorderThickness"" Value=""1""/>
+      <Setter Property=""Padding"" Value=""8,5""/>
+      <Setter Property=""VerticalContentAlignment"" Value=""Center""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""TextBox"">
+            <Border x:Name=""bd"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""{TemplateBinding BorderThickness}"" CornerRadius=""5"">
+              <ScrollViewer x:Name=""PART_ContentHost"" Margin=""0""/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsFocused"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""BorderBrush"" Value=""#9146FF""/>
+              </Trigger>
+              <Trigger Property=""IsEnabled"" Value=""False"">
+                <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.45""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key=""DarkButton"" TargetType=""Button"">
+      <Setter Property=""Background"" Value=""#272733""/>
+      <Setter Property=""Foreground"" Value=""#E8E8F4""/>
+      <Setter Property=""BorderBrush"" Value=""#3C3C4E""/>
+      <Setter Property=""BorderThickness"" Value=""1""/>
+      <Setter Property=""Padding"" Value=""14,7""/>
+      <Setter Property=""FontWeight"" Value=""SemiBold""/>
+      <Setter Property=""FontSize"" Value=""12.5""/>
+      <Setter Property=""Cursor"" Value=""Hand""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""Button"">
+            <Border x:Name=""bd"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""{TemplateBinding BorderThickness}"" CornerRadius=""6"" Padding=""{TemplateBinding Padding}"">
+              <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center""/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsMouseOver"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#333344""/>
+              </Trigger>
+              <Trigger Property=""IsPressed"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Opacity"" Value=""0.85""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key=""PrimaryButton"" TargetType=""Button"" BasedOn=""{StaticResource DarkButton}"">
+      <Setter Property=""Background"" Value=""#9146FF""/>
+      <Setter Property=""BorderBrush"" Value=""#A970FF""/>
+      <Setter Property=""Foreground"" Value=""#FFFFFF""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""Button"">
+            <Border x:Name=""bd"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""1"" CornerRadius=""6"" Padding=""{TemplateBinding Padding}"">
+              <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center""/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsMouseOver"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#A970FF""/>
+              </Trigger>
+              <Trigger Property=""IsPressed"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#772CE8""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key=""AmberButton"" TargetType=""Button"" BasedOn=""{StaticResource DarkButton}"">
+      <Setter Property=""Background"" Value=""#2E2414""/>
+      <Setter Property=""BorderBrush"" Value=""#F59E0B""/>
+      <Setter Property=""Foreground"" Value=""#FCD34D""/>
+    </Style>
+
+    <Style x:Key=""DangerButton"" TargetType=""Button"" BasedOn=""{StaticResource DarkButton}"">
+      <Setter Property=""Background"" Value=""#331A1D""/>
+      <Setter Property=""BorderBrush"" Value=""#EF4444""/>
+      <Setter Property=""Foreground"" Value=""#FCA5A5""/>
+    </Style>
+
+    <Style x:Key=""GreenButton"" TargetType=""Button"" BasedOn=""{StaticResource DarkButton}"">
+      <Setter Property=""Background"" Value=""#142B20""/>
+      <Setter Property=""BorderBrush"" Value=""#22C55E""/>
+      <Setter Property=""Foreground"" Value=""#4ADE80""/>
+    </Style>
+
+    <Style x:Key=""NavButton"" TargetType=""Button"">
+      <Setter Property=""Background"" Value=""Transparent""/>
+      <Setter Property=""Foreground"" Value=""#9A9AB0""/>
+      <Setter Property=""BorderThickness"" Value=""0,0,0,2""/>
+      <Setter Property=""BorderBrush"" Value=""Transparent""/>
+      <Setter Property=""Padding"" Value=""16,10""/>
+      <Setter Property=""FontSize"" Value=""13""/>
+      <Setter Property=""FontWeight"" Value=""Medium""/>
+      <Setter Property=""Cursor"" Value=""Hand""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""Button"">
+            <Border x:Name=""bd"" Background=""{TemplateBinding Background}"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""{TemplateBinding BorderThickness}"" Padding=""{TemplateBinding Padding}"">
+              <ContentPresenter HorizontalAlignment=""Center"" VerticalAlignment=""Center""/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsMouseOver"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#22222C""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key=""DarkCheckBox"" TargetType=""CheckBox"">
+      <Setter Property=""Foreground"" Value=""#F0F0F8""/>
+      <Setter Property=""Cursor"" Value=""Hand""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""CheckBox"">
+            <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+              <Border x:Name=""box"" Width=""18"" Height=""18"" CornerRadius=""4"" Background=""#17171E"" BorderBrush=""#4A4A5E"" BorderThickness=""1.5"" Margin=""0,0,8,0"">
+                <TextBlock x:Name=""chk"" Text=""✓"" Foreground=""#FFFFFF"" FontSize=""12"" FontWeight=""Bold"" HorizontalAlignment=""Center"" VerticalAlignment=""Center"" Visibility=""Collapsed""/>
+              </Border>
+              <ContentPresenter VerticalAlignment=""Center""/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsChecked"" Value=""True"">
+                <Setter TargetName=""box"" Property=""Background"" Value=""#9146FF""/>
+                <Setter TargetName=""box"" Property=""BorderBrush"" Value=""#A970FF""/>
+                <Setter TargetName=""chk"" Property=""Visibility"" Value=""Visible""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key=""DarkRadio"" TargetType=""RadioButton"">
+      <Setter Property=""Foreground"" Value=""#F0F0F8""/>
+      <Setter Property=""FontWeight"" Value=""SemiBold""/>
+      <Setter Property=""Cursor"" Value=""Hand""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""RadioButton"">
+            <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+              <Border x:Name=""ring"" Width=""17"" Height=""17"" CornerRadius=""9"" Background=""#17171E"" BorderBrush=""#4A4A5E"" BorderThickness=""1.5"" Margin=""0,0,8,0"">
+                <Ellipse x:Name=""dot"" Width=""8"" Height=""8"" Fill=""#A970FF"" Visibility=""Collapsed""/>
+              </Border>
+              <ContentPresenter VerticalAlignment=""Center""/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsChecked"" Value=""True"">
+                <Setter TargetName=""ring"" Property=""BorderBrush"" Value=""#9146FF""/>
+                <Setter TargetName=""dot"" Property=""Visibility"" Value=""Visible""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key=""DarkComboBox"" TargetType=""ComboBox"">
+      <Setter Property=""Foreground"" Value=""#F0F0F8""/>
+      <Setter Property=""Background"" Value=""#17171E""/>
+      <Setter Property=""BorderBrush"" Value=""#3A3A4C""/>
+      <Setter Property=""BorderThickness"" Value=""1""/>
+      <Setter Property=""Padding"" Value=""10,5""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""ComboBox"">
+            <Grid>
+              <ToggleButton IsChecked=""{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"" Focusable=""False"" ClickMode=""Press"" Cursor=""Hand"">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType=""ToggleButton"">
+                    <Border Background=""#17171E"" BorderBrush=""#3A3A4C"" BorderThickness=""1"" CornerRadius=""5"">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""26""/></Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column=""1"" Text=""▾"" Foreground=""#9A9AB0"" HorizontalAlignment=""Center"" VerticalAlignment=""Center""/>
+                      </Grid>
+                    </Border>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter IsHitTestVisible=""False"" Content=""{TemplateBinding SelectionBoxItem}"" Margin=""10,0,28,0"" VerticalAlignment=""Center""/>
+              <Popup IsOpen=""{TemplateBinding IsDropDownOpen}"" Placement=""Bottom"" AllowsTransparency=""True"" Focusable=""False"" PopupAnimation=""Slide"">
+                <Border MinWidth=""{TemplateBinding ActualWidth}"" MaxHeight=""260"" Background=""#1A1A22"" BorderBrush=""#9146FF"" BorderThickness=""1"" CornerRadius=""6"" Margin=""0,2,0,0"">
+                  <ScrollViewer><ItemsPresenter/></ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType=""ComboBoxItem"">
+      <Setter Property=""Background"" Value=""Transparent""/>
+      <Setter Property=""Foreground"" Value=""#F0F0F8""/>
+      <Setter Property=""Padding"" Value=""10,6""/>
+      <Setter Property=""Cursor"" Value=""Hand""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""ComboBoxItem"">
+            <Border x:Name=""bd"" Background=""{TemplateBinding Background}"" Padding=""{TemplateBinding Padding}"">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsHighlighted"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#2A2A3A""/>
+              </Trigger>
+              <Trigger Property=""IsSelected"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#352354""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType=""ListBoxItem"">
+      <Setter Property=""Background"" Value=""Transparent""/>
+      <Setter Property=""Foreground"" Value=""#E8E8F4""/>
+      <Setter Property=""Padding"" Value=""8,5""/>
+      <Setter Property=""Cursor"" Value=""Hand""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""ListBoxItem"">
+            <Border x:Name=""bd"" Background=""{TemplateBinding Background}"" CornerRadius=""4"" Padding=""{TemplateBinding Padding}"" Margin=""0,1"">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property=""IsMouseOver"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#262635""/>
+              </Trigger>
+              <Trigger Property=""IsSelected"" Value=""True"">
+                <Setter TargetName=""bd"" Property=""Background"" Value=""#37225A""/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <DockPanel>
+    <!-- HEADER -->
+    <Border DockPanel.Dock=""Top"" Background=""{StaticResource BgBar}"" BorderBrush=""#2B2B38"" BorderThickness=""0,0,0,1"" Padding=""18,12"">
+      <DockPanel>
+        <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+          <TextBlock Text=""⏱️"" FontSize=""22"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
+          <StackPanel>
+            <TextBlock Text=""Subathon Settings"" FontSize=""16"" FontWeight=""Bold"" Foreground=""#FFFFFF""/>
+            <TextBlock Text=""Streamer.bot Plugin · plugins\sbot_subathon\data\settings.json"" Style=""{StaticResource HintStyle}""/>
+          </StackPanel>
+        </StackPanel>
+        <Border x:Name=""BdHeaderVersion"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"" Background=""#25183B"" BorderBrush=""#9146FF"" BorderThickness=""1"" CornerRadius=""12"" Padding=""10,4"">
+          <TextBlock x:Name=""LblHeaderVersion"" Text=""v1.1.0-dev"" Foreground=""#D7C2FF"" FontWeight=""SemiBold"" FontSize=""11.5""/>
+        </Border>
+      </DockPanel>
+    </Border>
+
+    <!-- NAV BAR -->
+    <Border DockPanel.Dock=""Top"" Background=""{StaticResource BgNav}"" BorderBrush=""#2B2B38"" BorderThickness=""0,0,0,1"" Padding=""12,0"">
+      <StackPanel Orientation=""Horizontal"">
+        <Button x:Name=""NavBtn0"" Content=""⏱️ Subathon"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn1"" Content=""🌐 Sprache &amp; Texte"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn2"" Content=""🔄 Update &amp; Kanal"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn3"" Content=""⚙️ System &amp; Status"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn4"" Content=""📋 Changelog"" Style=""{StaticResource NavButton}""/>
+      </StackPanel>
+    </Border>
+
+    <!-- FOOTER -->
+    <Border DockPanel.Dock=""Bottom"" Background=""{StaticResource BgBar}"" BorderBrush=""#2B2B38"" BorderThickness=""0,1,0,0"" Padding=""18,10"">
+      <DockPanel>
+        <TextBlock x:Name=""LblFooterStatus"" Text=""Bereit."" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" FontSize=""12""/>
+        <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
+          <Button x:Name=""BtnCancel"" Content=""Abbrechen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+          <Button x:Name=""BtnApply"" Content=""💾 Übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+          <Button x:Name=""BtnSaveClose"" Content=""✓ Speichern &amp; Schließen"" Style=""{StaticResource PrimaryButton}""/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- CONTENT AREA -->
+    <Grid Margin=""18,16"">
+      <!-- TAB 0: SUBATHON CORE -->
+      <Grid x:Name=""TabPanel0"">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width=""*""/>
+          <ColumnDefinition Width=""16""/>
+          <ColumnDefinition Width=""*""/>
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
+          <StackPanel>
+            <TextBlock Text=""🎁 ZEIT-ADDITIONEN PRO EVENT"" Style=""{StaticResource CardTitleStyle}""/>
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+
+            <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text=""Tier 1 Sub""/><TextBlock Text=""Zeit-Addition (z. B. 5m, 300s)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <TextBox x:Name=""TxtAddSubT1"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+            </Grid>
+
+            <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text=""Tier 2 Sub""/><TextBlock Text=""Zeit-Addition (z. B. 10m)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <TextBox x:Name=""TxtAddSubT2"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+            </Grid>
+
+            <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text=""Tier 3 Sub""/><TextBlock Text=""Zeit-Addition (z. B. 20m)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <TextBox x:Name=""TxtAddSubT3"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+            </Grid>
+
+            <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text=""Gift Sub (pro Sub)""/><TextBlock Text=""Zeit-Addition pro verschenktem Sub"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <TextBox x:Name=""TxtAddGiftSub"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+            </Grid>
+
+            <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text=""Bits (pro 100 Bits)""/><TextBlock Text=""Zeit-Addition pro 100 Bits"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <TextBox x:Name=""TxtAddBits"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+            </Grid>
+
+            <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text=""Donation (pro 1 €)""/><TextBlock Text=""Zeit-Addition pro 1 € Spende"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <TextBox x:Name=""TxtAddDonation"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+            </Grid>
+
+            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
+              <StackPanel><TextBlock Text=""Follow""/><TextBlock Text=""0s = deaktiviert"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <TextBox x:Name=""TxtAddFollow"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
+          <DockPanel LastChildFill=""False"">
+            <StackPanel DockPanel.Dock=""Top"">
+              <TextBlock Text=""⏳ LIMITS &amp; VERHALTEN"" Style=""{StaticResource CardTitleStyle}""/>
+              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+
+              <Grid Margin=""0,0,0,12""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""130""/></Grid.ColumnDefinitions>
+                <StackPanel><TextBlock Text=""Standard-Startdauer""/><TextBlock Text=""z. B. 2h, 1d 12h, 90m"" Style=""{StaticResource HintStyle}""/></StackPanel>
+                <TextBox x:Name=""TxtDefaultStart"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+              </Grid>
+
+              <Grid Margin=""0,0,0,12""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""130""/></Grid.ColumnDefinitions>
+                <StackPanel><TextBlock Text=""Maximale Gesamtdauer (Cap)""/><TextBlock Text=""Leer = unbegrenzt (z. B. 24h, 7d)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+                <TextBox x:Name=""TxtMaxCap"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
+              </Grid>
+
+              <Grid Margin=""0,0,0,14""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""220""/></Grid.ColumnDefinitions>
+                <StackPanel><TextBlock Text=""Streamer.bot Timer-ID""/><TextBlock Text=""GUID des 1-Sekunden-Core-Timers"" Style=""{StaticResource HintStyle}""/></StackPanel>
+                <TextBox x:Name=""TxtTimerId"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" FontSize=""11.5""/>
+              </Grid>
+
+              <CheckBox x:Name=""ChkReviveOnAdd"" Content=""Beendeten Subathon bei Zeit-Addition wiederbeleben"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
+              <CheckBox x:Name=""ChkAutoPauseEnd"" Content=""Bei Ablauf automatisch pausieren statt beenden"" Style=""{StaticResource DarkCheckBox}""/>
+            </StackPanel>
+
+            <Border DockPanel.Dock=""Bottom"" Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
+              <TextBlock x:Name=""TxtCoreSummary"" Foreground=""#C4C4DC"" FontSize=""12"" TextWrapping=""Wrap"" LineHeight=""19""/>
+            </Border>
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <!-- TAB 1: SPRACHE & TEXTE -->
+      <DockPanel x:Name=""TabPanel1"" Visibility=""Collapsed"">
+        <Border DockPanel.Dock=""Top"" Style=""{StaticResource CardStyle}"" Padding=""14,10"" Margin=""0,0,0,14"">
+          <DockPanel>
+            <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+              <TextBlock Text=""Sprache (subathonLanguage):"" FontWeight=""SemiBold"" VerticalAlignment=""Center"" Margin=""0,0,12,0""/>
+              <ComboBox x:Name=""CmbLang"" Style=""{StaticResource DarkComboBox}"" Width=""200"" Height=""32""/>
+            </StackPanel>
+            <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
+              <Button x:Name=""BtnLoadTemplate"" Content=""📋 Vorlage übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+              <Button x:Name=""BtnResetTexts"" Content=""↺ Custom-Texte leeren"" Style=""{StaticResource DarkButton}""/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width=""290""/>
+            <ColumnDefinition Width=""14""/>
+            <ColumnDefinition Width=""*""/>
+          </Grid.ColumnDefinitions>
+
+          <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
+            <DockPanel>
+              <TextBlock DockPanel.Dock=""Top"" Text=""📂 NACHRICHTEN-KEYS (30 TEXTE)"" Style=""{StaticResource CardTitleStyle}""/>
+              <ListBox x:Name=""ListMsgs"" Background=""#17171E"" Foreground=""#E8E8F4"" BorderBrush=""#3A3A4C"" BorderThickness=""1"" Padding=""4""/>
+            </DockPanel>
+          </Border>
+
+          <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
+            <DockPanel LastChildFill=""False"">
+              <TextBlock x:Name=""LblEditKey"" DockPanel.Dock=""Top"" Text=""✏️ EDITOR"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBox x:Name=""TxtMsgEditor"" DockPanel.Dock=""Top"" Style=""{StaticResource DarkTextBox}"" Height=""110"" TextWrapping=""Wrap"" AcceptsReturn=""True"" VerticalContentAlignment=""Top"" VerticalScrollBarVisibility=""Auto"" Margin=""0,0,0,10""/>
+              <TextBlock DockPanel.Dock=""Top"" Text=""Klickbare Platzhalter (fügt an Cursor-Position ein):"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
+              <WrapPanel x:Name=""WrapChips"" DockPanel.Dock=""Top"" Margin=""0,0,0,10""/>
+              <Border DockPanel.Dock=""Bottom"" Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
+                <TextBlock x:Name=""TxtMsgPreview"" Foreground=""#C4C4DC"" FontSize=""12.5"" TextWrapping=""Wrap"" LineHeight=""19""/>
+              </Border>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </DockPanel>
+
+      <!-- TAB 2: UPDATE & KANAL (CANONICAL 2-COLUMN LAYOUT) -->
+      <Grid x:Name=""TabPanel2"" Visibility=""Collapsed"">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width=""*""/>
+          <ColumnDefinition Width=""16""/>
+          <ColumnDefinition Width=""*""/>
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
+          <StackPanel>
+            <TextBlock Text=""📡 UPDATE-KANAL &amp; AUTOMATIK"" Style=""{StaticResource CardTitleStyle}""/>
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+
+            <Border x:Name=""BdChanStable"" Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,10"">
+              <StackPanel>
+                <RadioButton x:Name=""RbChanStable"" GroupName=""UpdChan"" Content=""📦 Stable (GitHub-Releases)"" Style=""{StaticResource DarkRadio}""/>
+                <TextBlock Text=""Stabile Releases von main."" Style=""{StaticResource HintStyle}"" Margin=""24,4,0,0""/>
+              </StackPanel>
+            </Border>
+
+            <Border x:Name=""BdChanDev"" Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,16"">
+              <StackPanel>
+                <RadioButton x:Name=""RbChanDev"" GroupName=""UpdChan"" Content=""🧪 Dev / Beta (dev-Branch)"" Style=""{StaticResource DarkRadio}""/>
+                <TextBlock Text=""Neueste Builds direkt vom dev-Branch."" Style=""{StaticResource HintStyle}"" Margin=""24,4,0,0""/>
+              </StackPanel>
+            </Border>
+
+            <CheckBox x:Name=""ChkUpdAuto"" Content=""Automatisch auf Updates prüfen (alle 24h)"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
+            <CheckBox x:Name=""ChkUpdNotify"" Content=""Bei neuem Update im Twitch-Chat benachrichtigen"" Style=""{StaticResource DarkCheckBox}""/>
+          </StackPanel>
+        </Border>
+
+        <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
+          <DockPanel LastChildFill=""False"">
+            <StackPanel DockPanel.Dock=""Top"">
+              <TextBlock Text=""🚀 UPDATE-STEUERUNG"" Style=""{StaticResource CardTitleStyle}""/>
+              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+
+              <Border x:Name=""BdUpdBanner"" Background=""#142B20"" BorderBrush=""#22C55E"" BorderThickness=""1.5"" CornerRadius=""8"" Padding=""14,12"" Margin=""0,0,0,14"">
+                <StackPanel>
+                  <TextBlock Text=""Installierte Version:"" Foreground=""#9A9AB0"" FontSize=""11""/>
+                  <TextBlock x:Name=""LblUpdInstalled"" Text=""v1.1.0-dev (DEV)"" Foreground=""#4ADE80"" FontWeight=""Bold"" FontSize=""15"" Margin=""0,2,0,4""/>
+                  <TextBlock x:Name=""LblUpdStatus"" Text=""Noch nicht geprüft – klicke auf 'Jetzt auf Updates prüfen'."" Foreground=""#D0D0E0"" FontSize=""12"" TextWrapping=""Wrap""/>
+                </StackPanel>
+              </Border>
+
+              <Button x:Name=""BtnUpdCheck"" Content=""🔍 Jetzt auf Updates prüfen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,8""/>
+              <Button x:Name=""BtnUpdDownload"" Content=""⬇️ Update herunterladen (update.sb)"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,0,8""/>
+              <Button x:Name=""BtnUpdRollback"" Content=""⏪ Rollback auf letztes Stable-Release"" Style=""{StaticResource AmberButton}"" Margin=""0,0,0,8""/>
+              <Button x:Name=""BtnUpdOpenDir"" Content=""📂 Update-Ordner öffnen"" Style=""{StaticResource DarkButton}""/>
+            </StackPanel>
+
+            <TextBlock DockPanel.Dock=""Bottom"" Text=""Ablage: plugins\sbot_subathon\updates\&lt;ver|dev-sha&gt;\update.sb"" Style=""{StaticResource HintStyle}""/>
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <!-- TAB 3: SYSTEM & STATUS -->
+      <Grid x:Name=""TabPanel3"" Visibility=""Collapsed"">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width=""*""/>
+          <ColumnDefinition Width=""16""/>
+          <ColumnDefinition Width=""*""/>
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
+          <StackPanel>
+            <DockPanel Margin=""0,0,0,8"">
+              <TextBlock Text=""📊 LIVE-STATUS &amp; STEUERUNG"" Style=""{StaticResource CardTitleStyle}"" Margin=""0""/>
+              <Border x:Name=""BdLiveState"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" Background=""#252532"" BorderBrush=""#4A4A5E"" BorderThickness=""1"" CornerRadius=""10"" Padding=""10,2"">
+                <TextBlock x:Name=""LblLiveState"" Text=""Stopped"" Foreground=""#C4C4DC"" FontWeight=""Bold"" FontSize=""11.5""/>
+              </Border>
+            </DockPanel>
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+
+            <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
+              <StackPanel>
+                <DockPanel Margin=""0,0,0,6""><TextBlock Text=""Verstrichen:"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveElapsed"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Text=""0 Tage 00:00:00""/></DockPanel>
+                <DockPanel Margin=""0,0,0,6""><TextBlock Text=""Verbleibend:"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveRemaining"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Foreground=""#4ADE80"" Text=""0 Tage 00:00:00""/></DockPanel>
+                <DockPanel><TextBlock Text=""Gesamtdauer:"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveMax"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Text=""0 Tage 00:00:00""/></DockPanel>
+              </StackPanel>
+            </Border>
+
+            <Grid Margin=""0,0,0,8"">
+              <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+              <Button x:Name=""BtnSysPause"" Grid.Column=""0"" Content=""⏸️ Pausieren"" Style=""{StaticResource AmberButton}""/>
+              <Button x:Name=""BtnSysResume"" Grid.Column=""2"" Content=""▶️ Fortsetzen"" Style=""{StaticResource GreenButton}""/>
+            </Grid>
+            <Button x:Name=""BtnSysReset"" Content=""🛑 Subathon zurücksetzen (Stopped)"" Style=""{StaticResource DangerButton}""/>
+          </StackPanel>
+        </Border>
+
+        <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
+          <StackPanel>
+            <TextBlock Text=""🛠️ SYSTEM, ORDNER &amp; MIGRATION"" Style=""{StaticResource CardTitleStyle}""/>
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+
+            <CheckBox x:Name=""ChkDebugLog"" Content=""Erweitertes Debug-Logging aktivieren"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
+
+            <Button x:Name=""BtnOpenPluginDir"" Content=""📂 Plugin-Ordner öffnen (plugins\sbot_subathon)"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,8""/>
+            <Button x:Name=""BtnOpenDataDir"" Content=""📁 Daten- &amp; Backup-Ordner öffnen (data\)"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,14""/>
+
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+            <TextBlock Text=""Legacy-Migration"" Foreground=""#A970FF"" FontWeight=""SemiBold"" FontSize=""12"" Margin=""0,0,0,6""/>
+            <TextBlock Text=""Importiert alte Einstellungen aus Streamer.bot Global Variables (nur wenn tatsächlich Legacy-Daten vorhanden sind)."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
+            <Button x:Name=""BtnMigrateLegacy"" Content=""📥 Legacy-Einstellungen migrieren"" Style=""{StaticResource DarkButton}""/>
+          </StackPanel>
+        </Border>
+      </Grid>
+
+      <!-- TAB 4: CHANGELOG -->
+      <DockPanel x:Name=""TabPanel4"" Visibility=""Collapsed"">
+        <Border DockPanel.Dock=""Top"" Style=""{StaticResource CardStyle}"" Padding=""14,10"" Margin=""0,0,0,12"">
+          <DockPanel>
+            <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+              <Button x:Name=""BtnClDev"" Content=""🧪 Dev-Commits"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,0""/>
+              <Button x:Name=""BtnClReleases"" Content=""📦 Releases"" Style=""{StaticResource DarkButton}""/>
+            </StackPanel>
+            <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
+              <Button x:Name=""BtnClRefresh"" Content=""🔄 Aktualisieren"" Style=""{StaticResource DarkButton}""/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+
+        <Border Style=""{StaticResource CardStyle}"">
+          <DockPanel>
+            <TextBlock x:Name=""LblClStatus"" DockPanel.Dock=""Top"" Text=""Klicke auf 'Aktualisieren' oder öffne diesen Tab zum Laden."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
+            <ScrollViewer VerticalScrollBarVisibility=""Auto"">
+              <StackPanel x:Name=""PanelClEntries""/>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</Window>";
+    }
+
+    private Window BuildSettingsWindow()
+    {
+        Window win = (Window)XamlReader.Parse(BuildSettingsXaml());
+        win.SourceInitialized += (s, e) => EnableDarkTitleBar(win);
+        ImageSource icon = CreateSubathonWindowIcon();
+        if (icon != null) win.Icon = icon;
+
+        bool isWindowClosed = false;
+        SubathonSettings working = NormalizeSettings(JsonConvert.DeserializeObject<SubathonSettings>(
+            JsonConvert.SerializeObject(GetLoadedSettings())));
+
+        // Header & Footer
+        TextBlock lblHeaderVersion = (TextBlock)win.FindName("LblHeaderVersion");
+        TextBlock lblFooterStatus = (TextBlock)win.FindName("LblFooterStatus");
+        Button btnCancel = (Button)win.FindName("BtnCancel");
+        Button btnApply = (Button)win.FindName("BtnApply");
+        Button btnSaveClose = (Button)win.FindName("BtnSaveClose");
+        lblHeaderVersion.Text = "v" + ScriptVersion;
+
+        // Navigation
+        Button[] navBtns = new Button[]
+        {
+            (Button)win.FindName("NavBtn0"),
+            (Button)win.FindName("NavBtn1"),
+            (Button)win.FindName("NavBtn2"),
+            (Button)win.FindName("NavBtn3"),
+            (Button)win.FindName("NavBtn4")
+        };
+        UIElement[] tabPanels = new UIElement[]
+        {
+            (UIElement)win.FindName("TabPanel0"),
+            (UIElement)win.FindName("TabPanel1"),
+            (UIElement)win.FindName("TabPanel2"),
+            (UIElement)win.FindName("TabPanel3"),
+            (UIElement)win.FindName("TabPanel4")
+        };
+
+        // Tab 0 Controls
+        TextBox txtAddSubT1 = (TextBox)win.FindName("TxtAddSubT1");
+        TextBox txtAddSubT2 = (TextBox)win.FindName("TxtAddSubT2");
+        TextBox txtAddSubT3 = (TextBox)win.FindName("TxtAddSubT3");
+        TextBox txtAddGiftSub = (TextBox)win.FindName("TxtAddGiftSub");
+        TextBox txtAddBits = (TextBox)win.FindName("TxtAddBits");
+        TextBox txtAddDonation = (TextBox)win.FindName("TxtAddDonation");
+        TextBox txtAddFollow = (TextBox)win.FindName("TxtAddFollow");
+        TextBox txtDefaultStart = (TextBox)win.FindName("TxtDefaultStart");
+        TextBox txtMaxCap = (TextBox)win.FindName("TxtMaxCap");
+        TextBox txtTimerId = (TextBox)win.FindName("TxtTimerId");
+        CheckBox chkReviveOnAdd = (CheckBox)win.FindName("ChkReviveOnAdd");
+        CheckBox chkAutoPauseEnd = (CheckBox)win.FindName("ChkAutoPauseEnd");
+        TextBlock txtCoreSummary = (TextBlock)win.FindName("TxtCoreSummary");
+
+        // Tab 1 Controls (Language & Texts)
+        ComboBox cmbLang = (ComboBox)win.FindName("CmbLang");
+        Button btnLoadTemplate = (Button)win.FindName("BtnLoadTemplate");
+        Button btnResetTexts = (Button)win.FindName("BtnResetTexts");
+        ListBox listMsgs = (ListBox)win.FindName("ListMsgs");
+        TextBlock lblEditKey = (TextBlock)win.FindName("LblEditKey");
+        TextBox txtMsgEditor = (TextBox)win.FindName("TxtMsgEditor");
+        WrapPanel wrapChips = (WrapPanel)win.FindName("WrapChips");
+        TextBlock txtMsgPreview = (TextBlock)win.FindName("TxtMsgPreview");
+
+        // Tab 2 Controls (Update & Channel)
+        Border bdChanStable = (Border)win.FindName("BdChanStable");
+        Border bdChanDev = (Border)win.FindName("BdChanDev");
+        RadioButton rbChanStable = (RadioButton)win.FindName("RbChanStable");
+        RadioButton rbChanDev = (RadioButton)win.FindName("RbChanDev");
+        CheckBox chkUpdAuto = (CheckBox)win.FindName("ChkUpdAuto");
+        CheckBox chkUpdNotify = (CheckBox)win.FindName("ChkUpdNotify");
+        Border bdUpdBanner = (Border)win.FindName("BdUpdBanner");
+        TextBlock lblUpdInstalled = (TextBlock)win.FindName("LblUpdInstalled");
+        TextBlock lblUpdStatus = (TextBlock)win.FindName("LblUpdStatus");
+        Button btnUpdCheck = (Button)win.FindName("BtnUpdCheck");
+        Button btnUpdDownload = (Button)win.FindName("BtnUpdDownload");
+        Button btnUpdRollback = (Button)win.FindName("BtnUpdRollback");
+        Button btnUpdOpenDir = (Button)win.FindName("BtnUpdOpenDir");
+
+        // Tab 3 Controls (System & Status)
+        Border bdLiveState = (Border)win.FindName("BdLiveState");
+        TextBlock lblLiveState = (TextBlock)win.FindName("LblLiveState");
+        TextBlock lblLiveElapsed = (TextBlock)win.FindName("LblLiveElapsed");
+        TextBlock lblLiveRemaining = (TextBlock)win.FindName("LblLiveRemaining");
+        TextBlock lblLiveMax = (TextBlock)win.FindName("LblLiveMax");
+        Button btnSysPause = (Button)win.FindName("BtnSysPause");
+        Button btnSysResume = (Button)win.FindName("BtnSysResume");
+        Button btnSysReset = (Button)win.FindName("BtnSysReset");
+        CheckBox chkDebugLog = (CheckBox)win.FindName("ChkDebugLog");
+        Button btnOpenPluginDir = (Button)win.FindName("BtnOpenPluginDir");
+        Button btnOpenDataDir = (Button)win.FindName("BtnOpenDataDir");
+        Button btnMigrateLegacy = (Button)win.FindName("BtnMigrateLegacy");
+
+        // Tab 4 Controls (Changelog)
+        Button btnClDev = (Button)win.FindName("BtnClDev");
+        Button btnClReleases = (Button)win.FindName("BtnClReleases");
+        Button btnClRefresh = (Button)win.FindName("BtnClRefresh");
+        TextBlock lblClStatus = (TextBlock)win.FindName("LblClStatus");
+        StackPanel panelClEntries = (StackPanel)win.FindName("PanelClEntries");
+
+        // Populate Tab 0
+        txtAddSubT1.Text = working.AddSubTier1;
+        txtAddSubT2.Text = working.AddSubTier2;
+        txtAddSubT3.Text = working.AddSubTier3;
+        txtAddGiftSub.Text = working.AddGiftSub;
+        txtAddBits.Text = working.AddBitsPer100;
+        txtAddDonation.Text = working.AddDonationPerEuro;
+        txtAddFollow.Text = working.AddFollow;
+        txtDefaultStart.Text = working.DefaultStartDuration;
+        txtMaxCap.Text = working.MaxDurationCap;
+        txtTimerId.Text = working.TimerId;
+        chkReviveOnAdd.IsChecked = working.AllowReviveOnAdd;
+        chkAutoPauseEnd.IsChecked = working.AutoPauseOnEnd;
+
+        Action updateCoreSummary = () =>
+        {
+            string capTxt = string.IsNullOrWhiteSpace(txtMaxCap.Text) ? "Unbegrenzt" : txtMaxCap.Text.Trim();
+            txtCoreSummary.Text = $"Startdauer: {txtDefaultStart.Text.Trim()} · Cap: {capTxt} · Sub T1/T2/T3: {txtAddSubT1.Text.Trim()} / {txtAddSubT2.Text.Trim()} / {txtAddSubT3.Text.Trim()} · Gift: {txtAddGiftSub.Text.Trim()} · 100 Bits: {txtAddBits.Text.Trim()}";
+        };
+        updateCoreSummary();
+        txtDefaultStart.TextChanged += (s, e) => updateCoreSummary();
+        txtMaxCap.TextChanged += (s, e) => updateCoreSummary();
+        txtAddSubT1.TextChanged += (s, e) => updateCoreSummary();
+        txtAddSubT2.TextChanged += (s, e) => updateCoreSummary();
+        txtAddSubT3.TextChanged += (s, e) => updateCoreSummary();
+        txtAddGiftSub.TextChanged += (s, e) => updateCoreSummary();
+        txtAddBits.TextChanged += (s, e) => updateCoreSummary();
+
+        // Populate Tab 1 (Languages & Texts)
+        string[] langCodes = new string[] { "de", "en", "es", "fr", "pt-br", "tr", "nl", "pl", "custom" };
+        for (int i = 0; i < langCodes.Length; i++) cmbLang.Items.Add(langCodes[i]);
+        cmbLang.SelectedItem = working.Language;
+        if (cmbLang.SelectedIndex < 0) cmbLang.SelectedIndex = 0;
+
+        for (int i = 0; i < MessageKeys.Length; i++) listMsgs.Items.Add(MessageKeys[i]);
+
+        string[] tokens = new string[] { "%time%", "%elapsed%", "%remaining%", "%max%", "%user%", "%currentVersion%", "%latestVersion%", "%filePath%", "%url%" };
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            string tok = tokens[i];
+            var chip = new Button
+            {
+                Content = tok,
+                Style = (Style)win.FindResource("DarkButton"),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 6, 6),
+                FontSize = 11.5
+            };
+            chip.Click += (s, e) =>
+            {
+                int pos = txtMsgEditor.CaretIndex;
+                txtMsgEditor.Text = txtMsgEditor.Text.Insert(pos, tok);
+                txtMsgEditor.CaretIndex = pos + tok.Length;
+                txtMsgEditor.Focus();
+            };
+            wrapChips.Children.Add(chip);
+        }
+
+        bool suppressMsgSync = false;
+        Action refreshMsgPreview = () =>
+        {
+            string preview = (txtMsgEditor.Text ?? "")
+                .Replace("%time%", "0 Tage 00:05:00")
+                .Replace("%elapsed%", "0 Tage 01:23:45")
+                .Replace("%remaining%", "0 Tage 02:36:15")
+                .Replace("%max%", "0 Tage 04:00:00")
+                .Replace("%user%", "Streamer")
+                .Replace("%currentVersion%", ScriptVersion)
+                .Replace("%latestVersion%", "1.2.0")
+                .Replace("%filePath%", @".\plugins\sbot_subathon\updates\1.2.0\update.sb")
+                .Replace("%url%", GitHubRepoUrl);
+            txtMsgPreview.Text = "💬 Vorschau: " + preview;
+        };
+
+        Action loadSelectedMsgKey = () =>
+        {
+            if (listMsgs.SelectedItem == null) return;
+            string key = listMsgs.SelectedItem.ToString();
+            string selLang = cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : "de";
+            lblEditKey.Text = "✏️ EDITOR: " + key;
+            suppressMsgSync = true;
+            if (selLang == "custom")
+            {
+                txtMsgEditor.IsReadOnly = false;
+                txtMsgEditor.Text = working.CustomMessages.TryGetValue(key, out string cv) && !string.IsNullOrEmpty(cv)
+                    ? cv
+                    : GetBuiltInMessage(key, "de");
+            }
+            else
+            {
+                txtMsgEditor.IsReadOnly = true;
+                txtMsgEditor.Text = GetBuiltInMessage(key, selLang);
+            }
+            suppressMsgSync = false;
+            refreshMsgPreview();
+        };
+
+        listMsgs.SelectionChanged += (s, e) => loadSelectedMsgKey();
+        cmbLang.SelectionChanged += (s, e) =>
+        {
+            if (cmbLang.SelectedItem != null)
+                working.Language = NormalizeLanguage(cmbLang.SelectedItem.ToString());
+            loadSelectedMsgKey();
+        };
+        txtMsgEditor.TextChanged += (s, e) =>
+        {
+            if (suppressMsgSync || listMsgs.SelectedItem == null) return;
+            if (cmbLang.SelectedItem != null && cmbLang.SelectedItem.ToString() == "custom")
+                working.CustomMessages[listMsgs.SelectedItem.ToString()] = txtMsgEditor.Text;
+            refreshMsgPreview();
+        };
+        btnLoadTemplate.Click += (s, e) =>
+        {
+            string baseLang = cmbLang.SelectedItem != null && cmbLang.SelectedItem.ToString() != "custom"
+                ? cmbLang.SelectedItem.ToString()
+                : "de";
+            for (int i = 0; i < MessageKeys.Length; i++)
+                working.CustomMessages[MessageKeys[i]] = GetBuiltInMessage(MessageKeys[i], baseLang);
+            working.Language = "custom";
+            cmbLang.SelectedItem = "custom";
+            loadSelectedMsgKey();
+            lblFooterStatus.Text = $"Vorlage '{baseLang}' in Custom-Texte übernommen.";
+        };
+        btnResetTexts.Click += (s, e) =>
+        {
+            working.CustomMessages.Clear();
+            loadSelectedMsgKey();
+            lblFooterStatus.Text = "Custom-Texte zurückgesetzt.";
+        };
+        listMsgs.SelectedIndex = 0;
+
+        // Populate Tab 2 (Update & Channel)
+        rbChanStable.IsChecked = working.UpdateChannel == "stable";
+        rbChanDev.IsChecked = working.UpdateChannel == "dev";
+        chkUpdAuto.IsChecked = working.CheckForUpdates;
+        chkUpdNotify.IsChecked = working.UpdateNotifyChat;
+
+        Action refreshChannelCards = () =>
+        {
+            bool isDev = rbChanDev.IsChecked == true;
+            bdChanStable.BorderBrush = new SolidColorBrush(isDev ? Color.FromRgb(0x32, 0x32, 0x42) : Color.FromRgb(0x91, 0x46, 0xFF));
+            bdChanDev.BorderBrush = new SolidColorBrush(isDev ? Color.FromRgb(0x91, 0x46, 0xFF) : Color.FromRgb(0x32, 0x32, 0x42));
+            lblUpdInstalled.Text = "v" + ScriptVersion + (isDev ? " (DEV)" : " (STABLE)");
+        };
+        refreshChannelCards();
+        rbChanStable.Checked += (s, e) => refreshChannelCards();
+        rbChanDev.Checked += (s, e) => refreshChannelCards();
+
+        Action<bool, string> setUpdateBanner = (isOutdated, statusText) =>
+        {
+            bdUpdBanner.Background = new SolidColorBrush(isOutdated ? Color.FromRgb(0x2E, 0x16, 0x1B) : Color.FromRgb(0x14, 0x2B, 0x20));
+            bdUpdBanner.BorderBrush = new SolidColorBrush(isOutdated ? Color.FromRgb(0xEF, 0x44, 0x44) : Color.FromRgb(0x22, 0xC5, 0x5E));
+            lblUpdInstalled.Foreground = new SolidColorBrush(isOutdated ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x4A, 0xDE, 0x80));
+            lblUpdStatus.Text = statusText;
+        };
+
+        btnUpdCheck.Click += (s, e) =>
+        {
+            string chan = rbChanDev.IsChecked == true ? "dev" : "stable";
+            lblUpdStatus.Text = "Prüfe GitHub (" + chan + ")...";
+            btnUpdCheck.IsEnabled = false;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                UpdateCheckResult res = CheckUpdateStatusCore(chan);
+                if (isWindowClosed) return;
+                win.Dispatcher.Invoke(() =>
+                {
+                    if (isWindowClosed) return;
+                    btnUpdCheck.IsEnabled = true;
+                    setUpdateBanner(res.Success && res.UpdateAvailable, res.Message);
+                    lblFooterStatus.Text = res.Message;
+                });
+            });
+        };
+
+        btnUpdDownload.Click += (s, e) =>
+        {
+            string chan = rbChanDev.IsChecked == true ? "dev" : "stable";
+            lblUpdStatus.Text = "Lade update.sb (" + chan + ") herunter...";
+            btnUpdDownload.IsEnabled = false;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                UpdateDownloadResult dl = DownloadUpdatePackageCore(chan, forceDownload: true, fullImport: false, allowDowngrade: false);
+                if (isWindowClosed) return;
+                win.Dispatcher.Invoke(() =>
+                {
+                    if (isWindowClosed) return;
+                    btnUpdDownload.IsEnabled = true;
+                    setUpdateBanner(!dl.Success, dl.Message);
+                    lblFooterStatus.Text = dl.Message;
+                });
+            });
+        };
+
+        btnUpdRollback.Click += (s, e) =>
+        {
+            lblUpdStatus.Text = "Lade letztes Stable-Release für Rollback...";
+            btnUpdRollback.IsEnabled = false;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                UpdateDownloadResult dl = DownloadUpdatePackageCore("stable", forceDownload: true, fullImport: false, allowDowngrade: true);
+                if (isWindowClosed) return;
+                win.Dispatcher.Invoke(() =>
+                {
+                    if (isWindowClosed) return;
+                    btnUpdRollback.IsEnabled = true;
+                    setUpdateBanner(!dl.Success, dl.Message);
+                    lblFooterStatus.Text = dl.Message;
+                });
+            });
+        };
+
+        btnUpdOpenDir.Click += (s, e) =>
+        {
+            try
+            {
+                string dir = Path.GetFullPath(GetUpdateOutputDirectory());
+                Directory.CreateDirectory(dir);
+                Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                lblFooterStatus.Text = "Ordner konnte nicht geöffnet werden: " + SanitizeLogText(ex.Message);
+            }
+        };
+
+        // Populate Tab 3 (System & Status)
+        chkDebugLog.IsChecked = working.DebugLogging;
+
+        Action refreshLiveStatus = () =>
+        {
+            try
+            {
+                string state = GetState();
+                lblLiveState.Text = state;
+                if (state == StateRunning)
+                {
+                    bdLiveState.Background = new SolidColorBrush(Color.FromRgb(0x14, 0x2B, 0x20));
+                    bdLiveState.BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
+                    lblLiveState.Foreground = new SolidColorBrush(Color.FromRgb(0x4A, 0xDE, 0x80));
+                }
+                else if (state == StatePaused)
+                {
+                    bdLiveState.Background = new SolidColorBrush(Color.FromRgb(0x2E, 0x24, 0x14));
+                    bdLiveState.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+                    lblLiveState.Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xD3, 0x4D));
+                }
+                else if (state == StateEnded)
+                {
+                    bdLiveState.Background = new SolidColorBrush(Color.FromRgb(0x2E, 0x16, 0x1B));
+                    bdLiveState.BorderBrush = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44));
+                    lblLiveState.Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71));
+                }
+                else
+                {
+                    bdLiveState.Background = new SolidColorBrush(Color.FromRgb(0x25, 0x25, 0x32));
+                    bdLiveState.BorderBrush = new SolidColorBrush(Color.FromRgb(0x4A, 0x4A, 0x5E));
+                    lblLiveState.Foreground = new SolidColorBrush(Color.FromRgb(0xC4, 0xC4, 0xDC));
+                }
+
+                string lang = GetStoredLanguageFast();
+                string d = Msg("langDays", lang).Trim();
+                long added = Math.Max(0L, GetVarLong(AddedTicksKey));
+                long elapsed = GetCurrentElapsedTicks(state, GetUtcNow().Ticks);
+                long remaining = Math.Max(0L, added - elapsed);
+
+                lblLiveElapsed.Text = FormatShort(TimeSpan.FromTicks(elapsed), d);
+                lblLiveRemaining.Text = FormatShort(TimeSpan.FromTicks(remaining), d);
+                lblLiveMax.Text = FormatShort(TimeSpan.FromTicks(added), d);
+            }
+            catch { }
+        };
+
+        var liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        liveTimer.Tick += (s, e) => refreshLiveStatus();
+        liveTimer.Start();
+        refreshLiveStatus();
+
+        btnSysPause.Click += (s, e) =>
+        {
+            lock (StateLock)
+            {
+                if (GetState() == StateRunning)
+                {
+                    long elapsed = GetCurrentElapsedTicks(StateRunning, GetUtcNow().Ticks);
+                    SetVar(ElapsedTicksKey, elapsed);
+                    SetVar(SessionStartKey, 0L);
+                    SetVar(StateKey, StatePaused);
+                    StopTimer();
+                    UpdateVariablesUnlocked(GetStoredLanguageFast());
+                }
+            }
+            refreshLiveStatus();
+            lblFooterStatus.Text = "Subathon pausiert.";
+        };
+
+        btnSysResume.Click += (s, e) =>
+        {
+            lock (StateLock)
+            {
+                if (GetState() == StatePaused)
+                {
+                    SetVar(StateKey, StateRunning);
+                    SetVar(SessionStartKey, GetUtcNow().Ticks);
+                    StartTimer();
+                    UpdateVariablesUnlocked(GetStoredLanguageFast());
+                }
+            }
+            refreshLiveStatus();
+            lblFooterStatus.Text = "Subathon fortgesetzt.";
+        };
+
+        btnSysReset.Click += (s, e) =>
+        {
+            lock (StateLock)
+            {
+                SetVar(StateKey, StateStopped);
+                SetVar(AddedTicksKey, 0L);
+                SetVar(ElapsedTicksKey, 0L);
+                SetVar(SessionStartKey, 0L);
+                StopTimer();
+                UpdateVariablesUnlocked(GetStoredLanguageFast());
+            }
+            refreshLiveStatus();
+            lblFooterStatus.Text = "Subathon zurückgesetzt (Stopped).";
+        };
+
+        btnOpenPluginDir.Click += (s, e) =>
+        {
+            try
+            {
+                EnsurePluginDirectoryAndReadmeLink();
+                string dir = Path.GetFullPath(GetPluginRootDirectory());
+                Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+            }
+            catch (Exception ex) { lblFooterStatus.Text = SanitizeLogText(ex.Message); }
+        };
+
+        btnOpenDataDir.Click += (s, e) =>
+        {
+            try
+            {
+                string dir = Path.GetFullPath(GetDataDirectory());
+                Directory.CreateDirectory(dir);
+                Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+            }
+            catch (Exception ex) { lblFooterStatus.Text = SanitizeLogText(ex.Message); }
+        };
+
+        btnMigrateLegacy.Click += (s, e) =>
+        {
+            if (!HasLegacySettings())
+            {
+                lblFooterStatus.Text = "Keine Legacy-Einstellungen in Global Variables gefunden – settings.json unverändert.";
+                return;
+            }
+            SubathonSettings migrated = BuildSettingsFromLegacyState();
+            if (SaveSettingsWithBackup(migrated, createBackup: true))
+            {
+                working = migrated;
+                lblFooterStatus.Text = "Legacy-Einstellungen erfolgreich migriert & gespeichert.";
+            }
+        };
+
+        // Tab 4 (Changelog)
+        string activeClMode = working.UpdateChannel == "stable" ? "releases" : "dev";
+        var clCache = new Dictionary<string, List<ChangelogEntry>>(StringComparer.OrdinalIgnoreCase);
+
+        Action<List<ChangelogEntry>> renderChangelog = entries =>
+        {
+            panelClEntries.Children.Clear();
+            if (entries == null || entries.Count == 0)
+            {
+                lblClStatus.Text = "Keine Einträge gefunden.";
+                return;
+            }
+
+            lblClStatus.Text = $"{entries.Count} Einträge geladen.";
+            for (int i = 0; i < entries.Count; i++)
+            {
+                ChangelogEntry item = entries[i];
+                var row = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(0x17, 0x17, 0x1E)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x32, 0x32, 0x42)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Margin = new Thickness(0, 0, 0, 8)
+                };
+
+                var dock = new DockPanel();
+                var linkBtn = new Button
+                {
+                    Content = "↗ GitHub",
+                    Style = (Style)win.FindResource("DarkButton"),
+                    Padding = new Thickness(10, 4, 10, 4),
+                    FontSize = 11.5
+                };
+                DockPanel.SetDock(linkBtn, Dock.Right);
+                string targetUrl = item.Url;
+                linkBtn.Click += (s2, e2) =>
+                {
+                    try { Process.Start(new ProcessStartInfo(targetUrl) { UseShellExecute = true }); } catch { }
+                };
+                dock.Children.Add(linkBtn);
+
+                var left = new StackPanel();
+                var topLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 3) };
+                var badgeBd = new Border
+                {
+                    Background = (Brush)new BrushConverter().ConvertFromString(item.BadgeBg),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(0, 0, 8, 0)
+                };
+                badgeBd.Child = new TextBlock
+                {
+                    Text = item.Badge,
+                    Foreground = (Brush)new BrushConverter().ConvertFromString(item.BadgeFg),
+                    FontWeight = FontWeights.Bold,
+                    FontSize = 10.5
+                };
+                topLine.Children.Add(badgeBd);
+                topLine.Children.Add(new TextBlock { Text = item.RefLabel + " · " + item.DateLabel, Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0xB0)), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+                left.Children.Add(topLine);
+                left.Children.Add(new TextBlock { Text = item.Title, Foreground = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF8)), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+
+                dock.Children.Add(left);
+                row.Child = dock;
+                panelClEntries.Children.Add(row);
+            }
+        };
+
+        Action<string, bool> loadChangelog = (mode, forceRefresh) =>
+        {
+            activeClMode = mode;
+            btnClDev.Style = (Style)win.FindResource(mode == "dev" ? "PrimaryButton" : "DarkButton");
+            btnClReleases.Style = (Style)win.FindResource(mode == "releases" ? "PrimaryButton" : "DarkButton");
+
+            if (!forceRefresh && clCache.TryGetValue(mode, out List<ChangelogEntry> cached))
+            {
+                renderChangelog(cached);
+                return;
+            }
+
+            lblClStatus.Text = "Lade Changelog von GitHub...";
+            panelClEntries.Children.Clear();
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                List<ChangelogEntry> fetched = FetchRepositoryChangelog(mode, out string err);
+                if (isWindowClosed) return;
+                win.Dispatcher.Invoke(() =>
+                {
+                    if (isWindowClosed) return;
+                    if (!string.IsNullOrEmpty(err))
+                    {
+                        lblClStatus.Text = err;
+                        return;
+                    }
+                    clCache[mode] = fetched;
+                    renderChangelog(fetched);
+                });
+            });
+        };
+
+        btnClDev.Click += (s, e) => loadChangelog("dev", false);
+        btnClReleases.Click += (s, e) => loadChangelog("releases", false);
+        btnClRefresh.Click += (s, e) => loadChangelog(activeClMode, true);
+
+        // Tab Switching
+        Action<int> selectTab = idx =>
+        {
+            for (int i = 0; i < tabPanels.Length; i++)
+            {
+                tabPanels[i].Visibility = i == idx ? Visibility.Visible : Visibility.Collapsed;
+                navBtns[i].Foreground = new SolidColorBrush(i == idx ? Color.FromRgb(0xFF, 0xFF, 0xFF) : Color.FromRgb(0x9A, 0x9A, 0xB0));
+                navBtns[i].BorderBrush = i == idx ? new SolidColorBrush(Color.FromRgb(0x91, 0x46, 0xFF)) : Brushes.Transparent;
+            }
+            if (idx == 4 && !clCache.ContainsKey(activeClMode))
+                loadChangelog(activeClMode, false);
+        };
+        for (int i = 0; i < navBtns.Length; i++)
+        {
+            int captured = i;
+            navBtns[i].Click += (s, e) => selectTab(captured);
+        }
+        selectTab(0);
+
+        // Save Logic
+        Func<bool> applyFormToSettings = () =>
+        {
+            working.AddSubTier1 = txtAddSubT1.Text.Trim();
+            working.AddSubTier2 = txtAddSubT2.Text.Trim();
+            working.AddSubTier3 = txtAddSubT3.Text.Trim();
+            working.AddGiftSub = txtAddGiftSub.Text.Trim();
+            working.AddBitsPer100 = txtAddBits.Text.Trim();
+            working.AddDonationPerEuro = txtAddDonation.Text.Trim();
+            working.AddFollow = txtAddFollow.Text.Trim();
+            working.DefaultStartDuration = txtDefaultStart.Text.Trim();
+            working.MaxDurationCap = txtMaxCap.Text.Trim();
+            working.TimerId = txtTimerId.Text.Trim();
+            working.AllowReviveOnAdd = chkReviveOnAdd.IsChecked == true;
+            working.AutoPauseOnEnd = chkAutoPauseEnd.IsChecked == true;
+            working.Language = cmbLang.SelectedItem != null ? NormalizeLanguage(cmbLang.SelectedItem.ToString()) : "de";
+            working.UpdateChannel = rbChanDev.IsChecked == true ? "dev" : "stable";
+            working.CheckForUpdates = chkUpdAuto.IsChecked == true;
+            working.UpdateNotifyChat = chkUpdNotify.IsChecked == true;
+            working.DebugLogging = chkDebugLog.IsChecked == true;
+
+            bool ok = SaveSettingsWithBackup(working, createBackup: true);
+            lblFooterStatus.Text = ok ? "Einstellungen gespeichert (Backup erstellt)." : "Fehler beim Speichern der Einstellungen!";
+            return ok;
+        };
+
+        btnApply.Click += (s, e) => applyFormToSettings();
+        btnSaveClose.Click += (s, e) =>
+        {
+            if (applyFormToSettings())
+                win.Close();
+        };
+        btnCancel.Click += (s, e) => win.Close();
+
+        win.Closed += (s, e) =>
+        {
+            isWindowClosed = true;
+            liveTimer.Stop();
+        };
+
+        return win;
     }
 }
