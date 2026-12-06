@@ -141,7 +141,7 @@ public class CPHInline
         RegexTimeout);
 
     private static readonly Regex StrictCommitShaRegex = new Regex(
-        @"^[0-9a-fA-F]{7,40}$",
+        @"^[0-9a-fA-F]{7,64}$",
         RegexOptions.Compiled,
         RegexTimeout);
 
@@ -3253,6 +3253,31 @@ public class CPHInline
     <SolidColorBrush x:Key=""TextPrimary"" Color=""#F0F0F8""/>
     <SolidColorBrush x:Key=""TextMuted"" Color=""#9A9AB0""/>
 
+    <Style TargetType=""ScrollBar"">
+      <Setter Property=""Background"" Value=""#181820""/>
+      <Setter Property=""Width"" Value=""10""/>
+      <Setter Property=""MinWidth"" Value=""10""/>
+      <Setter Property=""Template"">
+        <Setter.Value>
+          <ControlTemplate TargetType=""ScrollBar"">
+            <Grid Background=""#181820"">
+              <Track x:Name=""PART_Track"" IsDirectionReversed=""True"">
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType=""Thumb"">
+                        <Border Background=""#404056"" CornerRadius=""4"" Margin=""2""/>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <Style x:Key=""CardStyle"" TargetType=""Border"">
       <Setter Property=""Background"" Value=""{StaticResource BgCard}""/>
       <Setter Property=""BorderBrush"" Value=""{StaticResource BorderSubtle}""/>
@@ -3821,7 +3846,7 @@ public class CPHInline
           <DockPanel>
             <TextBlock x:Name=""LblClStatus"" DockPanel.Dock=""Top"" Text=""Klicke auf 'Aktualisieren' oder öffne diesen Tab zum Laden."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
             <ScrollViewer VerticalScrollBarVisibility=""Auto"">
-              <StackPanel x:Name=""PanelClEntries""/>
+              <StackPanel x:Name=""SpChangelogList""/>
             </ScrollViewer>
           </DockPanel>
         </Border>
@@ -3927,7 +3952,7 @@ public class CPHInline
         Button btnClReleases = (Button)win.FindName("BtnClReleases");
         Button btnClRefresh = (Button)win.FindName("BtnClRefresh");
         TextBlock lblClStatus = (TextBlock)win.FindName("LblClStatus");
-        StackPanel panelClEntries = (StackPanel)win.FindName("PanelClEntries");
+        StackPanel panelClEntries = (StackPanel)win.FindName("SpChangelogList");
 
         // Populate Tab 0
         txtAddSubT1.Text = working.AddSubTier1;
