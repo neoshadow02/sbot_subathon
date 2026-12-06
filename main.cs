@@ -3811,20 +3811,31 @@ public class CPHInline
         </Border>
 
         <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
-          <StackPanel>
-            <TextBlock Text=""🛠️ SYSTEM, ORDNER &amp; MIGRATION"" Style=""{StaticResource CardTitleStyle}""/>
-            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+          <DockPanel LastChildFill=""False"">
+            <StackPanel DockPanel.Dock=""Top"">
+              <TextBlock Text=""🛠️ DIAGNOSE, DEBUG &amp; ABLAGE"" Style=""{StaticResource CardTitleStyle}""/>
+              <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
-            <CheckBox x:Name=""ChkDebugLog"" Content=""Erweitertes Debug-Logging aktivieren"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
+              <CheckBox x:Name=""ChkDebugLog"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
 
-            <Button x:Name=""BtnOpenPluginDir"" Content=""📂 Plugin-Ordner öffnen (plugins\sbot_subathon)"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,8""/>
-            <Button x:Name=""BtnOpenDataDir"" Content=""📁 Daten- &amp; Backup-Ordner öffnen (data\)"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,14""/>
+              <Border Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
+                <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#10;• settings.json: plugins\sbot_subathon\data\settings.json&#10;• Auto-Backups: plugins\sbot_subathon\data\backups\ (letzte 10)&#10;• GitHub Token: plugins\sbot_subathon\data\github_token.txt&#10;• Updates: plugins\sbot_subathon\updates\&lt;ver|dev-sha&gt;\"" Style=""{StaticResource HintStyle}"" LineHeight=""18""/>
+              </Border>
+            </StackPanel>
 
-            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
-            <TextBlock Text=""Legacy-Migration"" Foreground=""#A970FF"" FontWeight=""SemiBold"" FontSize=""12"" Margin=""0,0,0,6""/>
-            <TextBlock Text=""Importiert alte Einstellungen aus Streamer.bot Global Variables (nur wenn tatsächlich Legacy-Daten vorhanden sind)."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
-            <Button x:Name=""BtnMigrateLegacy"" Content=""📥 Legacy-Einstellungen migrieren"" Style=""{StaticResource DarkButton}""/>
-          </StackPanel>
+            <StackPanel DockPanel.Dock=""Bottom"">
+              <Grid Margin=""0,0,0,8"">
+                <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                <Button x:Name=""BtnOpenPluginDir"" Grid.Column=""0"" Content=""📂 Plugin-Ordner"" Style=""{StaticResource DarkButton}""/>
+                <Button x:Name=""BtnOpenDataDir"" Grid.Column=""2"" Content=""📁 Data-Ordner"" Style=""{StaticResource DarkButton}""/>
+              </Grid>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
+                <Button x:Name=""BtnOpenBackupsDir"" Grid.Column=""0"" Content=""🗂️ Backups-Ordner"" Style=""{StaticResource DarkButton}""/>
+                <Button x:Name=""BtnMigrateLegacy"" Grid.Column=""2"" Content=""📋 Legacy-Migration"" Style=""{StaticResource AmberButton}""/>
+              </Grid>
+            </StackPanel>
+          </DockPanel>
         </Border>
       </Grid>
 
@@ -3945,6 +3956,7 @@ public class CPHInline
         CheckBox chkDebugLog = (CheckBox)win.FindName("ChkDebugLog");
         Button btnOpenPluginDir = (Button)win.FindName("BtnOpenPluginDir");
         Button btnOpenDataDir = (Button)win.FindName("BtnOpenDataDir");
+        Button btnOpenBackupsDir = (Button)win.FindName("BtnOpenBackupsDir");
         Button btnMigrateLegacy = (Button)win.FindName("BtnMigrateLegacy");
 
         // Tab 4 Controls (Changelog)
@@ -4297,6 +4309,17 @@ public class CPHInline
             try
             {
                 string dir = Path.GetFullPath(GetDataDirectory());
+                Directory.CreateDirectory(dir);
+                Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+            }
+            catch (Exception ex) { lblFooterStatus.Text = SanitizeLogText(ex.Message); }
+        };
+
+        btnOpenBackupsDir.Click += (s, e) =>
+        {
+            try
+            {
+                string dir = Path.GetFullPath(GetBackupsDirectory());
                 Directory.CreateDirectory(dir);
                 Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
             }
