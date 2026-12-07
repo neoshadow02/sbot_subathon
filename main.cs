@@ -64,7 +64,7 @@ public class CPHInline
     private const int MaxImportDecompressedBytes = 4 * 1024 * 1024; // 4 MB (zip-bomb protection)
 
     // Default Timer Name & ID in Streamer.bot
-    private const string DefaultTimerName = "[SUBATHON] - TIMER - CORE";
+    private const string DefaultTimerName = "[Subathon] - Timer - Core";
     private const string DefaultTimerId = "0a442148-d595-4289-9c26-1afccc9152cf";
 
     // Persistent State Global Variables (SUBATHON_ prefix for 100% compatibility)
