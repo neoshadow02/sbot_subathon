@@ -3697,11 +3697,11 @@ public class CPHInline
     <!-- NAV BAR -->
     <Border DockPanel.Dock=""Top"" Background=""{StaticResource BgNav}"" BorderBrush=""#2B2B38"" BorderThickness=""0,0,0,1"" Padding=""12,0"">
       <StackPanel Orientation=""Horizontal"">
-        <Button x:Name=""NavBtn0"" Content=""⏱️ Subathon"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn1"" Content=""🌐 Sprache &amp; Texte"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn2"" Content=""🔄 Update &amp; Kanal"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn3"" Content=""⚙️ System &amp; Status"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn4"" Content=""📋 Changelog"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn0"" Content=""1. Subathon"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn1"" Content=""2. Sprache &amp; Texte"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn2"" Content=""3. Update &amp; Kanal"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn3"" Content=""4. System &amp; Status"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn4"" Content=""5. Changelog"" Style=""{StaticResource NavButton}""/>
       </StackPanel>
     </Border>
 
@@ -4001,11 +4001,12 @@ public class CPHInline
               <TextBlock Text=""🚀 UPDATE-STEUERUNG"" Style=""{StaticResource CardTitleStyle}""/>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
-              <Border x:Name=""BdUpdBanner"" Background=""#142B20"" BorderBrush=""#22C55E"" BorderThickness=""1.5"" CornerRadius=""8"" Padding=""14,12"" Margin=""0,0,0,14"">
+              <Border x:Name=""BdUpdBanner"" Background=""#2E2414"" BorderBrush=""#F59E0B"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
                 <StackPanel>
                   <TextBlock Text=""Installierte Version:"" Foreground=""#9A9AB0"" FontSize=""11""/>
-                  <TextBlock x:Name=""LblUpdInstalled"" Text=""v1.1.0-dev (DEV)"" Foreground=""#4ADE80"" FontWeight=""Bold"" FontSize=""15"" Margin=""0,2,0,4""/>
-                  <TextBlock x:Name=""LblUpdStatus"" Text=""Noch nicht geprüft – klicke auf 'Jetzt auf Updates prüfen'."" Foreground=""#D0D0E0"" FontSize=""12"" TextWrapping=""Wrap""/>
+                  <TextBlock x:Name=""LblUpdInstalled"" Text=""v1.1.0-dev (DEV)"" Foreground=""#FCD34D"" FontWeight=""Bold"" FontSize=""15"" Margin=""0,2,0,2""/>
+                  <TextBlock x:Name=""TxtUpdBannerRemote"" Text=""Remote-Version: wird geprüft..."" Foreground=""#FCD34D"" FontSize=""12"" Margin=""0,0,0,2""/>
+                  <TextBlock x:Name=""LblUpdStatus"" Text=""Automatischer Abgleich mit GitHub läuft..."" Foreground=""#FDE68A"" FontSize=""12"" TextWrapping=""Wrap""/>
                 </StackPanel>
               </Border>
 
@@ -4183,6 +4184,7 @@ public class CPHInline
         CheckBox chkUpdNotify = (CheckBox)win.FindName("ChkUpdNotify");
         Border bdUpdBanner = (Border)win.FindName("BdUpdBanner");
         TextBlock lblUpdInstalled = (TextBlock)win.FindName("LblUpdInstalled");
+        TextBlock txtUpdBannerRemote = (TextBlock)win.FindName("TxtUpdBannerRemote");
         TextBlock lblUpdStatus = (TextBlock)win.FindName("LblUpdStatus");
         Button btnUpdCheck = (Button)win.FindName("BtnUpdCheck");
         Button btnUpdDownload = (Button)win.FindName("BtnUpdDownload");
@@ -4348,6 +4350,8 @@ public class CPHInline
         chkUpdAuto.IsChecked = working.CheckForUpdates;
         chkUpdNotify.IsChecked = working.UpdateNotifyChat;
 
+        int updateCheckSeq = 0;
+
         Action refreshChannelCards = () =>
         {
             bool isDev = rbChanDev.IsChecked == true;
@@ -4356,34 +4360,119 @@ public class CPHInline
             lblUpdInstalled.Text = "v" + ScriptVersion + (isDev ? " (DEV)" : " (STABLE)");
         };
         refreshChannelCards();
-        rbChanStable.Checked += (s, e) => refreshChannelCards();
-        rbChanDev.Checked += (s, e) => refreshChannelCards();
 
-        Action<bool, string> setUpdateBanner = (isOutdated, statusText) =>
+        Action<string> styleUpdateBanner = (state) =>
         {
-            bdUpdBanner.Background = new SolidColorBrush(isOutdated ? Color.FromRgb(0x2E, 0x16, 0x1B) : Color.FromRgb(0x14, 0x2B, 0x20));
-            bdUpdBanner.BorderBrush = new SolidColorBrush(isOutdated ? Color.FromRgb(0xEF, 0x44, 0x44) : Color.FromRgb(0x22, 0xC5, 0x5E));
-            lblUpdInstalled.Foreground = new SolidColorBrush(isOutdated ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x4A, 0xDE, 0x80));
-            lblUpdStatus.Text = statusText;
+            if (state == "ok")
+            {
+                bdUpdBanner.Background = new SolidColorBrush(Color.FromRgb(20, 43, 32));
+                bdUpdBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(34, 197, 94));
+                lblUpdInstalled.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                txtUpdBannerRemote.Foreground = new SolidColorBrush(Color.FromRgb(134, 239, 172));
+                lblUpdStatus.Foreground = new SolidColorBrush(Color.FromRgb(208, 245, 224));
+            }
+            else if (state == "outdated")
+            {
+                bdUpdBanner.Background = new SolidColorBrush(Color.FromRgb(46, 22, 27));
+                bdUpdBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                lblUpdInstalled.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                txtUpdBannerRemote.Foreground = new SolidColorBrush(Color.FromRgb(252, 165, 165));
+                lblUpdStatus.Foreground = new SolidColorBrush(Color.FromRgb(254, 202, 202));
+            }
+            else
+            {
+                bdUpdBanner.Background = new SolidColorBrush(Color.FromRgb(46, 36, 20));
+                bdUpdBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                lblUpdInstalled.Foreground = new SolidColorBrush(Color.FromRgb(252, 211, 77));
+                txtUpdBannerRemote.Foreground = new SolidColorBrush(Color.FromRgb(252, 211, 77));
+                lblUpdStatus.Foreground = new SolidColorBrush(Color.FromRgb(253, 230, 138));
+            }
         };
+
+        Action<string, bool> runAsyncUpdateCheck = (selChan, showFooterStatus) =>
+        {
+            string ch = string.Equals(selChan, "stable", StringComparison.OrdinalIgnoreCase) ? "stable" : "dev";
+            string chLabel = ch == "dev" ? "DEV" : "STABLE";
+            int mySeq = ++updateCheckSeq;
+
+            styleUpdateBanner("unknown");
+            lblUpdInstalled.Text = "v" + ScriptVersion + " (" + chLabel + ")";
+            txtUpdBannerRemote.Text = "Remote-Version: wird geprüft...";
+            lblUpdStatus.Text = "Automatischer Abgleich mit GitHub läuft...";
+            if (showFooterStatus)
+                lblFooterStatus.Text = "Prüfe GitHub (" + ch + ")...";
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                UpdateCheckResult res;
+                try
+                {
+                    res = CheckUpdateStatusCore(ch);
+                }
+                catch (Exception ex)
+                {
+                    res = new UpdateCheckResult { Success = false, Channel = ch, Message = SanitizeLogText(ex.Message) };
+                }
+
+                if (isWindowClosed) return;
+                try
+                {
+                    win.Dispatcher.Invoke(() =>
+                    {
+                        if (isWindowClosed || mySeq != updateCheckSeq) return;
+                        lblUpdInstalled.Text = "v" + ScriptVersion + " (" + chLabel + ")";
+                        if (!res.Success)
+                        {
+                            string err = SanitizeLogText(string.IsNullOrWhiteSpace(res.Message) ? "GitHub nicht erreichbar" : res.Message);
+                            styleUpdateBanner("unknown");
+                            txtUpdBannerRemote.Text = "Remote-Version: unbekannt";
+                            lblUpdStatus.Text = "Status unbekannt (" + err + ")";
+                            if (showFooterStatus)
+                                lblFooterStatus.Text = "Update-Prüfung fehlgeschlagen.";
+                        }
+                        else
+                        {
+                            string rawVer = string.IsNullOrWhiteSpace(res.RemoteVersion) ? "unbekannt" : res.RemoteVersion.Trim();
+                            string remoteVer = rawVer.StartsWith("v", StringComparison.OrdinalIgnoreCase) || rawVer == "unbekannt" ? rawVer : ("v" + rawVer);
+                            txtUpdBannerRemote.Text = "Remote-Version: " + remoteVer;
+                            if (res.UpdateAvailable)
+                            {
+                                styleUpdateBanner("outdated");
+                                lblUpdStatus.Text = "Update erforderlich! Neue Version auf GitHub verfügbar.";
+                                if (showFooterStatus)
+                                    lblFooterStatus.Text = "Update verfügbar: " + remoteVer;
+                            }
+                            else
+                            {
+                                styleUpdateBanner("ok");
+                                lblUpdStatus.Text = "Aktuell — du nutzt die neueste Version.";
+                                if (showFooterStatus)
+                                    lblFooterStatus.Text = "Aktuell (" + remoteVer + ")";
+                            }
+                        }
+                    });
+                }
+                catch { }
+            });
+        };
+
+        rbChanStable.Checked += (s, e) =>
+        {
+            refreshChannelCards();
+            runAsyncUpdateCheck("stable", false);
+        };
+        rbChanDev.Checked += (s, e) =>
+        {
+            refreshChannelCards();
+            runAsyncUpdateCheck("dev", false);
+        };
+
+        runAsyncUpdateCheck(working.UpdateChannel, false);
 
         btnUpdCheck.Click += (s, e) =>
         {
             string chan = rbChanDev.IsChecked == true ? "dev" : "stable";
-            lblUpdStatus.Text = "Prüfe GitHub (" + chan + ")...";
-            btnUpdCheck.IsEnabled = false;
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                UpdateCheckResult res = CheckUpdateStatusCore(chan);
-                if (isWindowClosed) return;
-                win.Dispatcher.Invoke(() =>
-                {
-                    if (isWindowClosed) return;
-                    btnUpdCheck.IsEnabled = true;
-                    setUpdateBanner(res.Success && res.UpdateAvailable, res.Message);
-                    lblFooterStatus.Text = res.Message;
-                });
-            });
+            runAsyncUpdateCheck(chan, true);
         };
 
         btnUpdDownload.Click += (s, e) =>
@@ -4399,7 +4488,8 @@ public class CPHInline
                 {
                     if (isWindowClosed) return;
                     btnUpdDownload.IsEnabled = true;
-                    setUpdateBanner(!dl.Success, dl.Message);
+                    styleUpdateBanner(dl.Success ? "ok" : "outdated");
+                    lblUpdStatus.Text = dl.Message;
                     lblFooterStatus.Text = dl.Message;
                 });
             });
@@ -4417,7 +4507,8 @@ public class CPHInline
                 {
                     if (isWindowClosed) return;
                     btnUpdRollback.IsEnabled = true;
-                    setUpdateBanner(!dl.Success, dl.Message);
+                    styleUpdateBanner(dl.Success ? "ok" : "outdated");
+                    lblUpdStatus.Text = dl.Message;
                     lblFooterStatus.Text = dl.Message;
                 });
             });
