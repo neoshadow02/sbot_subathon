@@ -58,3 +58,6 @@ dkms.conf
 plugins/
 github_token.txt
 
+
+settings.json
+*_jwt.txt
