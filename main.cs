@@ -4670,6 +4670,8 @@ public class CPHInline
             runAsyncUpdateCheck(chan, true);
         };
 
+        Func<bool> applyFormToSettings = null;
+
         btnUpdDownload.Click += (s, e) =>
         {
             string chan = rbChanDev.IsChecked == true ? "dev" : "stable";
@@ -4686,6 +4688,27 @@ public class CPHInline
                     styleUpdateBanner(dl.Success ? "ok" : "outdated");
                     lblUpdStatus.Text = dl.Message;
                     lblFooterStatus.Text = dl.Message;
+                    if (dl.Success)
+                    {
+                        if (!dl.CopiedToClipboard && !string.IsNullOrEmpty(dl.FilePath) && File.Exists(dl.FilePath))
+                        {
+                            try
+                            {
+                                Clipboard.SetText(File.ReadAllText(dl.FilePath, Encoding.UTF8));
+                                dl.CopiedToClipboard = true;
+                            }
+                            catch { }
+                        }
+                        if (applyFormToSettings != null) applyFormToSettings();
+                        string version = !string.IsNullOrEmpty(dl.TargetVersion) ? dl.TargetVersion : chan;
+                        MessageBox.Show(
+                            win,
+                            "Update " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
+                            "Update bereit",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                        win.Close();
+                    }
                 });
             });
         };
@@ -4705,6 +4728,27 @@ public class CPHInline
                     styleUpdateBanner(dl.Success ? "ok" : "outdated");
                     lblUpdStatus.Text = dl.Message;
                     lblFooterStatus.Text = dl.Message;
+                    if (dl.Success)
+                    {
+                        if (!dl.CopiedToClipboard && !string.IsNullOrEmpty(dl.FilePath) && File.Exists(dl.FilePath))
+                        {
+                            try
+                            {
+                                Clipboard.SetText(File.ReadAllText(dl.FilePath, Encoding.UTF8));
+                                dl.CopiedToClipboard = true;
+                            }
+                            catch { }
+                        }
+                        if (applyFormToSettings != null) applyFormToSettings();
+                        string version = !string.IsNullOrEmpty(dl.TargetVersion) ? dl.TargetVersion : "stable";
+                        MessageBox.Show(
+                            win,
+                            "Rollback auf " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
+                            "Rollback bereit",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                        win.Close();
+                    }
                 });
             });
         };
@@ -5233,7 +5277,7 @@ public class CPHInline
         };
 
         // Save Logic
-        Func<bool> applyFormToSettings = () =>
+        applyFormToSettings = () =>
         {
             working.AddSubTier1 = txtAddSubT1.Text.Trim();
             working.AddSubTier2 = txtAddSubT2.Text.Trim();
