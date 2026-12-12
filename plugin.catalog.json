@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "repo": "sbot_subathon",
+  "owner": "neoshadow02",
+  "name": "Subathon Timer",
+  "icon": "⏱️",
+  "category": "Stream Events",
+  "description": "Flexibler Subathon-Countdown-Timer mit Event-Zeitgutschrift/-abzug, Caps, Pausenfunktion und nativer Settings-GUI.",
+  "author": "neoshadow02",
+  "license": "MIT",
+  "version": "1.1.0-dev",
+  "visibility": "public",
+  "minStreamerBotVersion": "1.0.7",
+  "requires": {
+    "plugins": [],
+    "obs": false,
+    "ttsEngine": false,
+    "os": "windows"
+  },
+  "channels": {
+    "stable": "main",
+    "dev": "dev"
+  },
+  "packages": {
+    "import": "import.sb",
+    "update": "update.sb",
+    "sums": "SHA256SUMS"
+  },
+  "openGuiAction": "[Subathon] - Settings GUI - Open GUI",
+  "vars": {
+    "scriptVersion": "SUBATHON_script_version",
+    "updateChannel": "SUBATHON_update_channel",
+    "installedDevSha": "SUBATHON_installed_dev_sha",
+    "language": "SUBATHON_subathonLanguage"
+  },
+  "hasOverlay": false,
+  "tags": [
+    "subathon",
+    "timer",
+    "events"
+  ]
+}
