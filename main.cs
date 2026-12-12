@@ -4634,7 +4634,22 @@ public class CPHInline
                         {
                             string rawVer = string.IsNullOrWhiteSpace(res.RemoteVersion) ? "unbekannt" : res.RemoteVersion.Trim();
                             string remoteVer = rawVer.StartsWith("v", StringComparison.OrdinalIgnoreCase) || rawVer == "unbekannt" ? rawVer : ("v" + rawVer);
-                            txtUpdBannerRemote.Text = "Remote-Version: " + remoteVer;
+                            string _uRemClean = (remoteVer ?? "").Trim();
+                            if (_uRemClean.StartsWith("vdev-", StringComparison.OrdinalIgnoreCase)) _uRemClean = _uRemClean.Substring(1);
+                            if (_uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string _uRemSha = _uRemClean.Substring(4);
+                                string _uLocSha = "";
+                                try { _uLocSha = (CPH.GetGlobalVar<string>(VarInstalledDevSha, true) ?? "").Trim(); } catch { }
+                                string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
+                                lblUpdInstalled.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
+                                txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
+                            }
+                            else
+                            {
+                                lblUpdInstalled.Text = "v" + ScriptVersion + " (STABLE)";
+                                txtUpdBannerRemote.Text = "Remote-Version: " + (_uRemClean == "unbekannt" || _uRemClean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? _uRemClean : ("v" + _uRemClean));
+                            }
                             if (res.UpdateAvailable)
                             {
                                 styleUpdateBanner("outdated");
