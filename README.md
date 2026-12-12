@@ -317,6 +317,9 @@ Dieses Projekt folgt dem **Dual-Package-Standard** für Streamer.bot:
 | `!subathonGetUpdate force full` | **Nur Broadcaster** *(oder Editor-Test)* | Lädt gezielt das komplette `import.sb` nach `...\updates\<ver|dev-sha>\import.sb` |
 | `!subathonGetUpdate stable` | **Nur Broadcaster** *(oder Editor-Test)* | **Rollback / Wechsel auf Stable:** Lädt das neueste Stable-Release auch von `-dev`-Builds *(ebenfalls per Button in GUI Tab 3 verfügbar)* |
 
+### 🔐 Integritätsprüfung (SHA256SUMS)
+- Jeder Download von [import.sb](import.sb) oder [update.sb](update.sb) wird vom C#-Updater automatisch gegen die zugehörige [SHA256SUMS](SHA256SUMS) vom selben Release-Tag bzw. Commit-SHA geprüft. Bei einer Hash-Abweichung oder fehlender Prüfsumme wird der Download aus Sicherheitsgründen abgebrochen.
+
 ### 🔐 Privates GitHub-Repository: Token erforderlich!
 
 > [!IMPORTANT]
