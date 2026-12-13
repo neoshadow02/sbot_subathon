@@ -72,37 +72,39 @@ public class CPHInline
     private const string DefaultTimerName = "[Subathon] - Timer - Core";
     private const string DefaultTimerId = "0a442148-d595-4289-9c26-1afccc9152cf";
 
-    // Persistent State Global Variables (SUBATHON_ prefix for 100% compatibility)
-    private const string StateKey = "SUBATHON_State";
-    private const string AddedTicksKey = "SUBATHON_AddedTicks";
-    private const string ElapsedTicksKey = "SUBATHON_ElapsedTicks";
-    private const string SessionStartKey = "SUBATHON_SessionStartTicks";
-    private const string ConfirmStartKey = "SUBATHON_ConfirmStart";
-    private const string ConfirmStartUtcKey = "SUBATHON_ConfirmStartUtc";
-    private const string ConfirmCancelKey = "SUBATHON_ConfirmCancel";
-    private const string ConfirmCancelUtcKey = "SUBATHON_ConfirmCancelUtc";
+    // Persistent State Global Variables (unified sbot_subathon_ prefix)
+    private const string GlobalPrefix = "sbot_subathon_";
+    private const string LegacyGlobalPrefix = "SUBATHON_";
+    private const string StateKey = GlobalPrefix + "State";
+    private const string AddedTicksKey = GlobalPrefix + "AddedTicks";
+    private const string ElapsedTicksKey = GlobalPrefix + "ElapsedTicks";
+    private const string SessionStartKey = GlobalPrefix + "SessionStartTicks";
+    private const string ConfirmStartKey = GlobalPrefix + "ConfirmStart";
+    private const string ConfirmStartUtcKey = GlobalPrefix + "ConfirmStartUtc";
+    private const string ConfirmCancelKey = GlobalPrefix + "ConfirmCancel";
+    private const string ConfirmCancelUtcKey = GlobalPrefix + "ConfirmCancelUtc";
 
     // Formatted Output Global Variables (for OBS / Overlays / Chat)
-    private const string OutElapsedLongKey = "SUBATHON_countdownElapsedLong";
-    private const string OutElapsedShortKey = "SUBATHON_countdownElapsedShort";
-    private const string OutRemainingLongKey = "SUBATHON_countdownRemainingLong";
-    private const string OutRemainingShortKey = "SUBATHON_countdownRemainingShort";
-    private const string OutMaxDurationLongKey = "SUBATHON_maxDurationLong";
-    private const string OutMaxDurationShortKey = "SUBATHON_maxDurationShort";
+    private const string OutElapsedLongKey = GlobalPrefix + "countdownElapsedLong";
+    private const string OutElapsedShortKey = GlobalPrefix + "countdownElapsedShort";
+    private const string OutRemainingLongKey = GlobalPrefix + "countdownRemainingLong";
+    private const string OutRemainingShortKey = GlobalPrefix + "countdownRemainingShort";
+    private const string OutMaxDurationLongKey = GlobalPrefix + "maxDurationLong";
+    private const string OutMaxDurationShortKey = GlobalPrefix + "maxDurationShort";
 
     // Config, Language & Update Global Variables
-    private const string VarLanguage = "SUBATHON_subathonLanguage";
-    private const string VarTimerId = "SUBATHON_subathonTimerId";
-    private const string VarCheckForUpdates = "SUBATHON_subathonCheckForUpdates";
-    private const string VarUpdateNotifyChat = "SUBATHON_subathonUpdateNotifyChat";
-    private const string VarScriptVersion = "SUBATHON_script_version";
-    private const string VarLatestVersion = "SUBATHON_latest_version";
-    private const string VarUpdateAvailable = "SUBATHON_update_available";
-    private const string VarLastUpdateCheckIso = "SUBATHON_last_update_check_iso";
-    private const string VarLastManualUpdateIso = "SUBATHON_last_manual_update_iso";
-    private const string VarUpdateChannel = "SUBATHON_update_channel";
-    private const string VarInstalledDevSha = "SUBATHON_installed_dev_sha";
-    private const string VarLatestDevSha = "SUBATHON_latest_dev_sha";
+    private const string VarLanguage = GlobalPrefix + "subathonLanguage";
+    private const string VarTimerId = GlobalPrefix + "subathonTimerId";
+    private const string VarCheckForUpdates = GlobalPrefix + "subathonCheckForUpdates";
+    private const string VarUpdateNotifyChat = GlobalPrefix + "subathonUpdateNotifyChat";
+    private const string VarScriptVersion = GlobalPrefix + "script_version";
+    private const string VarLatestVersion = GlobalPrefix + "latest_version";
+    private const string VarUpdateAvailable = GlobalPrefix + "update_available";
+    private const string VarLastUpdateCheckIso = GlobalPrefix + "last_update_check_iso";
+    private const string VarLastManualUpdateIso = GlobalPrefix + "last_manual_update_iso";
+    private const string VarUpdateChannel = GlobalPrefix + "update_channel";
+    private const string VarInstalledDevSha = GlobalPrefix + "installed_dev_sha";
+    private const string VarLatestDevSha = GlobalPrefix + "latest_dev_sha";
 
     // State Constants
     private const string StateStopped = "Stopped";
@@ -2391,11 +2393,13 @@ public class CPHInline
             string argVal = GetArgStringRaw(key);
             if (!string.IsNullOrEmpty(argVal))
             {
-                SetVar("SUBATHON_" + key, argVal);
+                SetVar(GlobalPrefix + key, argVal);
                 return argVal;
             }
 
-            string savedVal = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+            string savedVal = GetGlobalStringPreserveSpaces(GlobalPrefix + key);
+            if (string.IsNullOrEmpty(savedVal))
+                savedVal = GetGlobalStringPreserveSpaces(LegacyGlobalPrefix + key);
             if (!string.IsNullOrEmpty(savedVal))
                 return savedVal;
 
@@ -2740,7 +2744,7 @@ public class CPHInline
             {
                 string val = GetArgStringRaw(key);
                 if (!string.IsNullOrEmpty(val))
-                    SetVar("SUBATHON_" + key, val);
+                    SetVar(GlobalPrefix + key, val);
             }
         }
     }
@@ -3158,19 +3162,37 @@ public class CPHInline
         return s;
     }
 
+    private string GetLegacyOrCurrentGlobal(string unifiedKey)
+    {
+        string v = GetGlobalStringRaw(unifiedKey);
+        if (!string.IsNullOrWhiteSpace(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringRaw(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
+    private string GetLegacyOrCurrentGlobalPreserveSpaces(string unifiedKey)
+    {
+        string v = GetGlobalStringPreserveSpaces(unifiedKey);
+        if (!string.IsNullOrEmpty(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringPreserveSpaces(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
     private bool HasLegacySettings()
     {
         try
         {
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarLanguage))) return true;
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarTimerId))) return true;
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarCheckForUpdates))) return true;
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarUpdateNotifyChat))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarLanguage))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarTimerId))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarCheckForUpdates))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarUpdateNotifyChat))) return true;
 
             for (int i = 0; i < MessageKeys.Length; i++)
             {
                 string key = MessageKeys[i];
-                string val = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+                string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
                 if (!string.IsNullOrEmpty(val) && !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal))
                     return true;
             }
@@ -3183,27 +3205,27 @@ public class CPHInline
     private SubathonSettings BuildSettingsFromLegacyState()
     {
         var s = new SubathonSettings();
-        string lang = GetGlobalStringRaw(VarLanguage);
+        string lang = GetLegacyOrCurrentGlobal(VarLanguage);
         if (!string.IsNullOrWhiteSpace(lang)) s.Language = NormalizeLanguage(lang);
 
-        string timerId = GetGlobalStringRaw(VarTimerId);
+        string timerId = GetLegacyOrCurrentGlobal(VarTimerId);
         if (!string.IsNullOrWhiteSpace(timerId)) s.TimerId = timerId.Trim();
 
-        string chkUpd = GetGlobalStringRaw(VarCheckForUpdates).Trim().ToLowerInvariant();
+        string chkUpd = GetLegacyOrCurrentGlobal(VarCheckForUpdates).Trim().ToLowerInvariant();
         if (chkUpd == "false" || chkUpd == "0" || chkUpd == "no") s.CheckForUpdates = false;
         else if (chkUpd == "true" || chkUpd == "1" || chkUpd == "yes") s.CheckForUpdates = true;
 
-        string notifyUpd = GetGlobalStringRaw(VarUpdateNotifyChat).Trim().ToLowerInvariant();
+        string notifyUpd = GetLegacyOrCurrentGlobal(VarUpdateNotifyChat).Trim().ToLowerInvariant();
         if (notifyUpd == "false" || notifyUpd == "0" || notifyUpd == "no") s.UpdateNotifyChat = false;
         else if (notifyUpd == "true" || notifyUpd == "1" || notifyUpd == "yes") s.UpdateNotifyChat = true;
 
-        string updChan = GetGlobalStringRaw(VarUpdateChannel);
+        string updChan = GetLegacyOrCurrentGlobal(VarUpdateChannel);
         if (!string.IsNullOrWhiteSpace(updChan)) s.UpdateChannel = NormalizeUpdateChannel(updChan);
 
         for (int i = 0; i < MessageKeys.Length; i++)
         {
             string key = MessageKeys[i];
-            string val = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+            string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
             if (!string.IsNullOrEmpty(val) && !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal))
                 s.CustomMessages[key] = val;
         }
@@ -4133,7 +4155,7 @@ public class CPHInline
                     <TextBlock Text=""➕ Freie Global-Variable setzen"" FontWeight=""Bold"" FontSize=""11.5"" Foreground=""#C4C4DC"" Margin=""0,0,0,6""/>
                     <Grid Margin=""0,0,0,6"">
                       <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""6""/><ColumnDefinition Width=""82""/></Grid.ColumnDefinitions>
-                      <TextBox x:Name=""TxtCustomVarKey"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" ToolTip=""Variablenname (z. B. SUBATHON_Custom)""/>
+                      <TextBox x:Name=""TxtCustomVarKey"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" ToolTip=""Variablenname (z. B. sbot_subathon_custom)""/>
                       <ComboBox x:Name=""CmbCustomVarType"" Grid.Column=""2"" Style=""{StaticResource DarkComboBox}""/>
                     </Grid>
                     <Grid>

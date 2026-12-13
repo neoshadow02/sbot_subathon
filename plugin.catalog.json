@@ -28,10 +28,10 @@
   },
   "openGuiAction": "[Subathon] - Settings GUI - Open GUI",
   "vars": {
-    "scriptVersion": "SUBATHON_script_version",
-    "updateChannel": "SUBATHON_update_channel",
-    "installedDevSha": "SUBATHON_installed_dev_sha",
-    "language": "SUBATHON_subathonLanguage"
+    "scriptVersion": "sbot_subathon_script_version",
+    "updateChannel": "sbot_subathon_update_channel",
+    "installedDevSha": "sbot_subathon_installed_dev_sha",
+    "language": "sbot_subathon_subathonLanguage"
   },
   "hasOverlay": false,
   "tags": [
