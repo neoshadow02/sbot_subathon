@@ -241,6 +241,22 @@ public class CPHInline
         return true;
     }
 
+    private bool IsDebugModeEnabled()
+    {
+        try
+        {
+            SubathonSettings s = GetLoadedSettings();
+            return s != null && s.DebugLogging;
+        }
+        catch { return false; }
+    }
+
+    private void LogDebug(string message)
+    {
+        if (string.IsNullOrEmpty(message) || !IsDebugModeEnabled()) return;
+        try { CPH.LogInfo($"{LogTag} [DEBUG] {SanitizeLogText(message)}"); } catch { }
+    }
+
     // =========================================================================
     // ENTRY POINT 1: START SUBATHON (!subathonStart [duration])
     // =========================================================================
@@ -253,11 +269,13 @@ public class CPHInline
 
             if (!HasAdminPermission(out string userName))
             {
+                LogDebug($"StartSubathon denied for user '{userName}'.");
                 SafeSendMessage(Msg("langMsgPermissionDenied", lang).Replace("%user%", SanitizeUserName(userName)));
                 return true;
             }
 
             string input = GetArgString("rawInput");
+            LogDebug($"StartSubathon invoked by '{userName}' with rawInput='{input}'.");
             long initialTicks = 0L;
 
             if (!string.IsNullOrEmpty(input))
@@ -521,12 +539,14 @@ public class CPHInline
             bool isEventTrigger = !string.IsNullOrEmpty(eventAmount);
             string input = eventAmount;
             bool isFromChat = false;
+            LogDebug($"AddTime invoked: isEventTrigger={isEventTrigger}, silent={silent}, eventAmount='{eventAmount}'");
 
             if (!isEventTrigger)
             {
                 // Chat command path: enforce Broadcaster/Mod/Editor permission (defense in depth)
                 if (!HasAdminPermission(out string userName))
                 {
+                    LogDebug($"AddTime denied for user '{userName}'.");
                     if (!silent)
                         SafeSendMessage(Msg("langMsgPermissionDenied", lang).Replace("%user%", SanitizeUserName(userName)));
                     return true;
@@ -534,6 +554,7 @@ public class CPHInline
 
                 input = GetArgString("rawInput");
                 isFromChat = HasArg("rawInput");
+                LogDebug($"AddTime chat command by '{userName}': rawInput='{input}'");
             }
 
             if (string.IsNullOrEmpty(input))
@@ -581,8 +602,12 @@ public class CPHInline
                         if (settings != null && !string.IsNullOrWhiteSpace(settings.MaxDurationCap) && TryParseTimeString(settings.MaxDurationCap, out TimeSpan capTs) && capTs.Ticks > 0L)
                         {
                             if (newAdded > capTs.Ticks)
+                            {
+                                LogDebug($"AddTime capped at MaxDurationCap '{settings.MaxDurationCap}' (requested={TimeSpan.FromTicks(newAdded)}, cap={capTs}).");
                                 newAdded = capTs.Ticks;
+                            }
                         }
+                        LogDebug($"AddTime applied: +{ts} (state='{state}', totalAdded={TimeSpan.FromTicks(newAdded)}).");
 
                         SetVar(AddedTicksKey, newAdded);
 
