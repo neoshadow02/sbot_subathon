@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -24,8 +25,9 @@ public class CPHInline
     // =========================================================================
     // CONSTANTS & CONFIGURATION KEYS
     // =========================================================================
-    private const string ScriptVersion = "1.1.0";
-    private const string DefaultUpdateChannel = "stable";
+    private const string ScriptVersion = "1.1.0-dev";
+    private const string LogTag = "[Subathon]";
+    private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
     private const string GitHubRepoName = "sbot_subathon";
     private const string GitHubRepoUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName;
@@ -39,6 +41,9 @@ public class CPHInline
     private const string GitHubReleasesWebUrl = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/releases";
     private const string GitHubReleaseUrlPrefix = "https://github.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/";
     private const string GitHubRawFileUrlTemplate = "https://raw.githubusercontent.com/" + GitHubRepoOwner + "/" + GitHubRepoName + "/{0}/{1}";
+    private const bool RequireSha256Verification = true; // Strict supply-chain integrity check against SHA256SUMS
+    private const string Sha256SumsFileName = "SHA256SUMS";
+    private const int MaxSha256SumsBytes = 64 * 1024;
     private const int MaxChangelogJsonBytes = 512 * 1024;
 
     private const string PluginsRootFolderName = "plugins";
@@ -236,6 +241,22 @@ public class CPHInline
         return true;
     }
 
+    private bool IsDebugModeEnabled()
+    {
+        try
+        {
+            SubathonSettings s = GetLoadedSettings();
+            return s != null && s.DebugLogging;
+        }
+        catch { return false; }
+    }
+
+    private void LogDebug(string message)
+    {
+        if (string.IsNullOrEmpty(message) || !IsDebugModeEnabled()) return;
+        try { CPH.LogInfo($"{LogTag} [DEBUG] {SanitizeLogText(message)}"); } catch { }
+    }
+
     // =========================================================================
     // ENTRY POINT 1: START SUBATHON (!subathonStart [duration])
     // =========================================================================
@@ -248,11 +269,13 @@ public class CPHInline
 
             if (!HasAdminPermission(out string userName))
             {
+                LogDebug($"StartSubathon denied for user '{userName}'.");
                 SafeSendMessage(Msg("langMsgPermissionDenied", lang).Replace("%user%", SanitizeUserName(userName)));
                 return true;
             }
 
             string input = GetArgString("rawInput");
+            LogDebug($"StartSubathon invoked by '{userName}' with rawInput='{input}'.");
             long initialTicks = 0L;
 
             if (!string.IsNullOrEmpty(input))
@@ -516,12 +539,14 @@ public class CPHInline
             bool isEventTrigger = !string.IsNullOrEmpty(eventAmount);
             string input = eventAmount;
             bool isFromChat = false;
+            LogDebug($"AddTime invoked: isEventTrigger={isEventTrigger}, silent={silent}, eventAmount='{eventAmount}'");
 
             if (!isEventTrigger)
             {
                 // Chat command path: enforce Broadcaster/Mod/Editor permission (defense in depth)
                 if (!HasAdminPermission(out string userName))
                 {
+                    LogDebug($"AddTime denied for user '{userName}'.");
                     if (!silent)
                         SafeSendMessage(Msg("langMsgPermissionDenied", lang).Replace("%user%", SanitizeUserName(userName)));
                     return true;
@@ -529,6 +554,7 @@ public class CPHInline
 
                 input = GetArgString("rawInput");
                 isFromChat = HasArg("rawInput");
+                LogDebug($"AddTime chat command by '{userName}': rawInput='{input}'");
             }
 
             if (string.IsNullOrEmpty(input))
@@ -576,8 +602,12 @@ public class CPHInline
                         if (settings != null && !string.IsNullOrWhiteSpace(settings.MaxDurationCap) && TryParseTimeString(settings.MaxDurationCap, out TimeSpan capTs) && capTs.Ticks > 0L)
                         {
                             if (newAdded > capTs.Ticks)
+                            {
+                                LogDebug($"AddTime capped at MaxDurationCap '{settings.MaxDurationCap}' (requested={TimeSpan.FromTicks(newAdded)}, cap={capTs}).");
                                 newAdded = capTs.Ticks;
+                            }
                         }
+                        LogDebug($"AddTime applied: +{ts} (state='{state}', totalAdded={TimeSpan.FromTicks(newAdded)}).");
 
                         SetVar(AddedTicksKey, newAdded);
 
@@ -1260,6 +1290,18 @@ public class CPHInline
             return dlResult;
         }
 
+        if (RequireSha256Verification)
+        {
+            string shaFileName = targetFileKind == "update" ? "update.sb" : "import.sb";
+            string sumsUrl = string.Format(CultureInfo.InvariantCulture, GitHubRawFileUrlTemplate, Uri.EscapeDataString(check.TagOrRef), Sha256SumsFileName);
+            string sumsContent = HttpGetBounded(sumsUrl, "raw.githubusercontent.com", "text/plain", UpdateCheckTimeoutMs, MaxSha256SumsBytes);
+            if (!VerifyPayloadSha256(importContent, shaFileName, sumsContent, out string shaError))
+            {
+                dlResult.Message = "SHA-256-Prüfung fehlgeschlagen: " + shaError;
+                return dlResult;
+            }
+        }
+
         EnsurePluginDirectoryAndReadmeLink();
 
         string updatesBaseDir = Path.GetFullPath(GetUpdateOutputDirectory());
@@ -1537,29 +1579,161 @@ public class CPHInline
         }
     }
 
+    private const string DpapiSecretPrefix = "dpapi:";
+
+    private static bool ResolveProtectedDataTypes(out Type pdType, out Type scopeType)
+    {
+        pdType = Type.GetType("System.Security.Cryptography.ProtectedData, System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a", false)
+            ?? Type.GetType("System.Security.Cryptography.ProtectedData, System.Security.Cryptography.ProtectedData", false)
+            ?? Type.GetType("System.Security.Cryptography.ProtectedData, System.Security", false);
+        scopeType = Type.GetType("System.Security.Cryptography.DataProtectionScope, System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a", false)
+            ?? Type.GetType("System.Security.Cryptography.DataProtectionScope, System.Security.Cryptography.ProtectedData", false)
+            ?? Type.GetType("System.Security.Cryptography.DataProtectionScope, System.Security", false);
+        if (pdType == null || scopeType == null)
+        {
+            try
+            {
+                System.Reflection.Assembly asm = System.Reflection.Assembly.Load("System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a");
+                if (asm != null)
+                {
+                    pdType = asm.GetType("System.Security.Cryptography.ProtectedData", false);
+                    scopeType = asm.GetType("System.Security.Cryptography.DataProtectionScope", false);
+                }
+            }
+            catch { }
+        }
+        return pdType != null && scopeType != null;
+    }
+
+    private static bool TryProtectSecretDpapi(string plainText, out string protectedText)
+    {
+        protectedText = null;
+        try
+        {
+            if (!ResolveProtectedDataTypes(out Type pdType, out Type scopeType))
+                return false;
+
+            object currentUserScope = Enum.Parse(scopeType, "CurrentUser");
+            var method = pdType.GetMethod("Protect", new Type[] { typeof(byte[]), typeof(byte[]), scopeType });
+            if (method == null)
+                return false;
+
+            byte[] plainBytes = new UTF8Encoding(false).GetBytes(plainText);
+            byte[] cipherBytes = (byte[])method.Invoke(null, new object[] { plainBytes, null, currentUserScope });
+            if (cipherBytes == null || cipherBytes.Length == 0)
+                return false;
+
+            protectedText = DpapiSecretPrefix + Convert.ToBase64String(cipherBytes);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryUnprotectSecretDpapi(string storedText, out string plainText)
+    {
+        plainText = null;
+        try
+        {
+            if (string.IsNullOrEmpty(storedText) || !storedText.StartsWith(DpapiSecretPrefix, StringComparison.Ordinal))
+                return false;
+
+            if (!ResolveProtectedDataTypes(out Type pdType, out Type scopeType))
+                return false;
+
+            object currentUserScope = Enum.Parse(scopeType, "CurrentUser");
+            var method = pdType.GetMethod("Unprotect", new Type[] { typeof(byte[]), typeof(byte[]), scopeType });
+            if (method == null)
+                return false;
+
+            byte[] cipherBytes = Convert.FromBase64String(storedText.Substring(DpapiSecretPrefix.Length).Trim());
+            byte[] plainBytes = (byte[])method.Invoke(null, new object[] { cipherBytes, null, currentUserScope });
+            if (plainBytes == null)
+                return false;
+
+            plainText = new UTF8Encoding(false).GetString(plainBytes);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    protected string ReadSecretFile(string fileName)
+    {
+        try
+        {
+            string safeName = Path.GetFileName(fileName ?? "");
+            if (string.IsNullOrEmpty(safeName)) return "";
+            string dataDir = GetDataDirectory();
+            if (string.IsNullOrEmpty(dataDir)) return "";
+            string path = Path.Combine(dataDir, safeName);
+            if (!File.Exists(path)) return "";
+            string raw = StripControlChars(File.ReadAllText(path, Encoding.UTF8)).Trim();
+            if (raw.StartsWith(DpapiSecretPrefix, StringComparison.Ordinal))
+            {
+                return TryUnprotectSecretDpapi(raw, out string decrypted)
+                    ? StripControlChars(decrypted).Trim()
+                    : "";
+            }
+            if (!string.IsNullOrEmpty(raw))
+            {
+                try { SaveSecretFile(safeName, raw); } catch { }
+            }
+            return raw;
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    protected bool SaveSecretFile(string fileName, string secretValue)
+    {
+        try
+        {
+            string safeName = Path.GetFileName(fileName ?? "");
+            if (string.IsNullOrEmpty(safeName)) return false;
+            string dataDir = GetDataDirectory();
+            if (string.IsNullOrEmpty(dataDir)) return false;
+            Directory.CreateDirectory(dataDir);
+            string path = Path.Combine(dataDir, safeName);
+            string cleaned = StripControlChars(secretValue ?? "").Trim();
+            if (string.IsNullOrEmpty(cleaned))
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return true;
+            }
+            if (!TryProtectSecretDpapi(cleaned, out string toWrite) || string.IsNullOrEmpty(toWrite) || !toWrite.StartsWith(DpapiSecretPrefix, StringComparison.Ordinal))
+            {
+                CPH.LogWarn($"{LogTag} DPAPI nicht verfügbar - Secret wurde NICHT gespeichert (kein Klartext-Fallback).");
+                return false;
+            }
+            string tmpPath = path + ".tmp";
+            File.WriteAllText(tmpPath, toWrite, new UTF8Encoding(false));
+            if (File.Exists(path))
+                File.Replace(tmpPath, path, null);
+            else
+                File.Move(tmpPath, path);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            CPH.LogWarn($"[Subathon] Failed to save secret file: {SanitizeLogText(ex.Message)}");
+            return false;
+        }
+    }
+
     protected virtual string GetOptionalGitHubToken()
     {
         // Export-safe private repo support: read optional Fine-Grained PAT ONLY from local file or env var,
         // never from Streamer.bot arguments or global variables.
-        try
-        {
-            string dataDir = GetDataDirectory();
-            if (!string.IsNullOrEmpty(dataDir))
-            {
-                string tokenPath = Path.Combine(dataDir, GitHubTokenFileName);
-                if (File.Exists(tokenPath))
-                {
-                    string fileToken = File.ReadAllText(tokenPath, Encoding.UTF8);
-                    string cleaned = StripControlChars(fileToken).Trim();
-                    if (!string.IsNullOrEmpty(cleaned))
-                        return cleaned;
-                }
-            }
-        }
-        catch
-        {
-            // Ignore local token file errors and continue unauthenticated
-        }
+        string fileToken = ReadSecretFile(GitHubTokenFileName);
+        if (!string.IsNullOrEmpty(fileToken))
+            return fileToken;
 
         try
         {
@@ -1780,6 +1954,61 @@ public class CPHInline
             }
             return Encoding.UTF8.GetString(ms.ToArray());
         }
+    }
+
+    private bool VerifyPayloadSha256(string payloadText, string expectedFileName, string sha256SumsContent, out string error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(sha256SumsContent))
+        {
+            error = "SHA256SUMS fehlt oder konnte nicht geladen werden.";
+            return false;
+        }
+
+        string expectedHash = null;
+        string[] lines = sha256SumsContent.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i].Trim();
+            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal))
+                continue;
+
+            int sep = line.IndexOfAny(new char[] { ' ', '\t' });
+            if (sep <= 0)
+                continue;
+
+            string hashPart = line.Substring(0, sep).Trim().ToLowerInvariant();
+            string namePart = line.Substring(sep).Trim().TrimStart('*');
+            if (string.Equals(Path.GetFileName(namePart), expectedFileName, StringComparison.OrdinalIgnoreCase) &&
+                hashPart.Length == 64)
+            {
+                expectedHash = hashPart;
+                break;
+            }
+        }
+
+        if (string.IsNullOrEmpty(expectedHash))
+        {
+            error = "Kein SHA-256-Eintrag für '" + expectedFileName + "' in SHA256SUMS gefunden.";
+            return false;
+        }
+
+        using (var sha = SHA256.Create())
+        {
+            byte[] bytes = new UTF8Encoding(false).GetBytes(payloadText ?? "");
+            byte[] hash = sha.ComputeHash(bytes);
+            var sb = new StringBuilder(64);
+            for (int i = 0; i < hash.Length; i++)
+                sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+            string actualHash = sb.ToString();
+
+            if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Hash-Abweichung für '" + expectedFileName + "' (erwartet: " + expectedHash.Substring(0, 12) + "..., erhalten: " + actualHash.Substring(0, 12) + "...).";
+                return false;
+            }
+        }
+        return true;
     }
 
     private bool ValidateStreamerBotImportPayload(string importContent, out string error)
@@ -3991,7 +4220,17 @@ public class CPHInline
             </Border>
 
             <CheckBox x:Name=""ChkUpdAuto"" Content=""Automatisch auf Updates prüfen (alle 24h)"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
-            <CheckBox x:Name=""ChkUpdNotify"" Content=""Bei neuem Update im Twitch-Chat benachrichtigen"" Style=""{StaticResource DarkCheckBox}""/>
+            <CheckBox x:Name=""ChkUpdNotify"" Content=""Bei neuem Update im Twitch-Chat benachrichtigen"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
+
+            <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
+            <TextBlock Text=""🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock x:Name=""TxtTokenStatus"" Text=""Status: wird geprüft..."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
+            <PasswordBox x:Name=""PwdGitHubToken"" Background=""#17171E"" Foreground=""#F0F0F8"" BorderBrush=""#3A3A4C"" BorderThickness=""1"" Padding=""8,5"" CaretBrush=""#F0F0F8"" Margin=""0,0,0,8""/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
+              <Button x:Name=""BtnSaveToken"" Grid.Column=""0"" Content=""🔒 Token verschlüsselt speichern"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnClearToken"" Grid.Column=""2"" Content=""🗑️ Entfernen"" Style=""{StaticResource DangerButton}""/>
+            </Grid>
           </StackPanel>
         </Border>
 
@@ -4190,6 +4429,10 @@ public class CPHInline
         Button btnUpdDownload = (Button)win.FindName("BtnUpdDownload");
         Button btnUpdRollback = (Button)win.FindName("BtnUpdRollback");
         Button btnUpdOpenDir = (Button)win.FindName("BtnUpdOpenDir");
+        TextBlock txtTokenStatus = (TextBlock)win.FindName("TxtTokenStatus");
+        PasswordBox pwdGitHubToken = (PasswordBox)win.FindName("PwdGitHubToken");
+        Button btnSaveToken = (Button)win.FindName("BtnSaveToken");
+        Button btnClearToken = (Button)win.FindName("BtnClearToken");
 
         // Tab 3 Controls (System & Status)
         Border bdLiveState = (Border)win.FindName("BdLiveState");
@@ -4434,7 +4677,23 @@ public class CPHInline
                         {
                             string rawVer = string.IsNullOrWhiteSpace(res.RemoteVersion) ? "unbekannt" : res.RemoteVersion.Trim();
                             string remoteVer = rawVer.StartsWith("v", StringComparison.OrdinalIgnoreCase) || rawVer == "unbekannt" ? rawVer : ("v" + rawVer);
-                            txtUpdBannerRemote.Text = "Remote-Version: " + remoteVer;
+                            string _uRemClean = (remoteVer ?? "").Trim();
+                            if (_uRemClean.StartsWith("vdev-", StringComparison.OrdinalIgnoreCase)) _uRemClean = _uRemClean.Substring(1);
+                            bool _uIsDev = (rbChanDev != null && rbChanDev.IsChecked == true) || _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase);
+                            if (_uIsDev)
+                            {
+                                string _uRemSha = _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase) ? _uRemClean.Substring(4).Trim() : ((_uRemClean.LastIndexOf('(') >= 0 && _uRemClean.LastIndexOf(')') > _uRemClean.LastIndexOf('(') + 1) ? _uRemClean.Substring(_uRemClean.LastIndexOf('(') + 1, _uRemClean.LastIndexOf(')') - _uRemClean.LastIndexOf('(') - 1).Trim() : _uRemClean); if (_uRemSha.Length > 7) _uRemSha = _uRemSha.Substring(0, 7);
+                                string _uLocSha = "";
+                                try { _uLocSha = (CPH.GetGlobalVar<string>(VarInstalledDevSha, true) ?? "").Trim(); } catch { }
+                                string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
+                                lblUpdInstalled.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
+                                txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
+                            }
+                            else
+                            {
+                                lblUpdInstalled.Text = "v" + ScriptVersion + " (STABLE)";
+                                txtUpdBannerRemote.Text = "Remote-Version: " + (_uRemClean == "unbekannt" || _uRemClean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? _uRemClean : ("v" + _uRemClean));
+                            }
                             if (res.UpdateAvailable)
                             {
                                 styleUpdateBanner("outdated");
@@ -4469,11 +4728,79 @@ public class CPHInline
 
         runAsyncUpdateCheck(working.UpdateChannel, false);
 
+        Action refreshTokenStatus = delegate
+        {
+            try
+            {
+                string tokenPath = Path.Combine(GetDataDirectory(), GitHubTokenFileName);
+                if (File.Exists(tokenPath))
+                {
+                    string raw = File.ReadAllText(tokenPath, Encoding.UTF8).Trim();
+                    if (raw.StartsWith(DpapiSecretPrefix, StringComparison.Ordinal))
+                    {
+                        txtTokenStatus.Text = "🔒 Gespeichert in data\\github_token.txt (Windows DPAPI verschlüsselt)";
+                        txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                        return;
+                    }
+                    if (!string.IsNullOrEmpty(raw))
+                    {
+                        txtTokenStatus.Text = "⚠️ Klartext in data\\github_token.txt gefunden (wird beim Prüfen migriert)";
+                        txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(252, 211, 77));
+                        return;
+                    }
+                }
+                string envTok = Environment.GetEnvironmentVariable(GitHubTokenEnvVar);
+                if (!string.IsNullOrWhiteSpace(envTok))
+                {
+                    txtTokenStatus.Text = "🌐 Aktiv über Umgebungsvariable " + GitHubTokenEnvVar;
+                    txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(134, 239, 172));
+                    return;
+                }
+                txtTokenStatus.Text = "Kein Token hinterlegt (nur für private Repos oder höhere API-Limits nötig)";
+                txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 176));
+            }
+            catch { }
+        };
+        try { GetOptionalGitHubToken(); } catch { }
+        refreshTokenStatus();
+
+        btnSaveToken.Click += delegate
+        {
+            string entered = StripControlChars(pwdGitHubToken.Password ?? "").Trim();
+            if (string.IsNullOrEmpty(entered))
+            {
+                MessageBox.Show(win, "Bitte einen gültigen GitHub-Token eingeben (oder 'Entfernen' klicken).", "GitHub-Token", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (SaveSecretFile(GitHubTokenFileName, entered))
+            {
+                pwdGitHubToken.Password = "";
+                refreshTokenStatus();
+                lblFooterStatus.Text = "🔒 GitHub-Token DPAPI-verschlüsselt gespeichert.";
+            }
+            else
+            {
+                MessageBox.Show(win, "Token konnte nicht gespeichert werden. Details siehe Streamer.bot-Log.", "Fehler", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        };
+
+        btnClearToken.Click += delegate
+        {
+            if (SaveSecretFile(GitHubTokenFileName, ""))
+            {
+                pwdGitHubToken.Password = "";
+                refreshTokenStatus();
+                lblFooterStatus.Text = "🗑️ GitHub-Token entfernt.";
+            }
+        };
+
         btnUpdCheck.Click += (s, e) =>
         {
             string chan = rbChanDev.IsChecked == true ? "dev" : "stable";
             runAsyncUpdateCheck(chan, true);
         };
+
+        Func<bool> applyFormToSettings = null;
 
         btnUpdDownload.Click += (s, e) =>
         {
@@ -4491,6 +4818,27 @@ public class CPHInline
                     styleUpdateBanner(dl.Success ? "ok" : "outdated");
                     lblUpdStatus.Text = dl.Message;
                     lblFooterStatus.Text = dl.Message;
+                    if (dl.Success)
+                    {
+                        if (!dl.CopiedToClipboard && !string.IsNullOrEmpty(dl.FilePath) && File.Exists(dl.FilePath))
+                        {
+                            try
+                            {
+                                Clipboard.SetText(File.ReadAllText(dl.FilePath, Encoding.UTF8));
+                                dl.CopiedToClipboard = true;
+                            }
+                            catch { }
+                        }
+                        if (applyFormToSettings != null) applyFormToSettings();
+                        string version = !string.IsNullOrEmpty(dl.TargetVersion) ? dl.TargetVersion : chan;
+                        MessageBox.Show(
+                            win,
+                            "Update " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
+                            "Update bereit",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                        win.Close();
+                    }
                 });
             });
         };
@@ -4510,6 +4858,27 @@ public class CPHInline
                     styleUpdateBanner(dl.Success ? "ok" : "outdated");
                     lblUpdStatus.Text = dl.Message;
                     lblFooterStatus.Text = dl.Message;
+                    if (dl.Success)
+                    {
+                        if (!dl.CopiedToClipboard && !string.IsNullOrEmpty(dl.FilePath) && File.Exists(dl.FilePath))
+                        {
+                            try
+                            {
+                                Clipboard.SetText(File.ReadAllText(dl.FilePath, Encoding.UTF8));
+                                dl.CopiedToClipboard = true;
+                            }
+                            catch { }
+                        }
+                        if (applyFormToSettings != null) applyFormToSettings();
+                        string version = !string.IsNullOrEmpty(dl.TargetVersion) ? dl.TargetVersion : "stable";
+                        MessageBox.Show(
+                            win,
+                            "Rollback auf " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
+                            "Rollback bereit",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                        win.Close();
+                    }
                 });
             });
         };
@@ -5038,7 +5407,7 @@ public class CPHInline
         };
 
         // Save Logic
-        Func<bool> applyFormToSettings = () =>
+        applyFormToSettings = () =>
         {
             working.AddSubTier1 = txtAddSubT1.Text.Trim();
             working.AddSubTier2 = txtAddSubT2.Text.Trim();
