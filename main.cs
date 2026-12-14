@@ -59,8 +59,8 @@ public class CPHInline
     private const int MaxSettingsBackups = 10;
     private const int UpdateCheckIntervalHours = 24;
     private const int ManualUpdateCooldownSeconds = 15;
-    private const int UpdateCheckTimeoutMs = 3000;
-    private const int UpdateDownloadTimeoutMs = 10000;
+    private const int UpdateCheckTimeoutMs = 8000;
+    private const int UpdateDownloadTimeoutMs = 15000;
     private const int ConfirmationTimeoutSeconds = 30;
     private const int MaxTimeInputLength = 64;
     private const int MaxChatMessageLength = 490;
