@@ -1164,7 +1164,7 @@ public class CPHInline
                 if (htmlUrl == GitHubReleasesFallbackUrl)
                     htmlUrl = GitHubDevBranchUrl;
 
-                string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant();
+                string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant(); if (installedSha.Length > 7) installedSha = installedSha.Substring(0, 7).ToLowerInvariant();
                 bool isCurrentlyDev = ScriptVersion.IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool updateAvailable = !isCurrentlyDev || string.IsNullOrEmpty(installedSha) || !string.Equals(installedSha, shortSha, StringComparison.OrdinalIgnoreCase);
 
