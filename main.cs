@@ -25,7 +25,7 @@ public class CPHInline
     // =========================================================================
     // CONSTANTS & CONFIGURATION KEYS
     // =========================================================================
-    private const string ScriptVersion = "1.1.0-dev";
+    private const string ScriptVersion = "1.1.0";
     private const string LogTag = "[Subathon]";
     private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
@@ -59,8 +59,8 @@ public class CPHInline
     private const int MaxSettingsBackups = 10;
     private const int UpdateCheckIntervalHours = 24;
     private const int ManualUpdateCooldownSeconds = 15;
-    private const int UpdateCheckTimeoutMs = 3000;
-    private const int UpdateDownloadTimeoutMs = 10000;
+    private const int UpdateCheckTimeoutMs = 8000;
+    private const int UpdateDownloadTimeoutMs = 15000;
     private const int ConfirmationTimeoutSeconds = 30;
     private const int MaxTimeInputLength = 64;
     private const int MaxChatMessageLength = 490;
@@ -72,37 +72,39 @@ public class CPHInline
     private const string DefaultTimerName = "[Subathon] - Timer - Core";
     private const string DefaultTimerId = "0a442148-d595-4289-9c26-1afccc9152cf";
 
-    // Persistent State Global Variables (SUBATHON_ prefix for 100% compatibility)
-    private const string StateKey = "SUBATHON_State";
-    private const string AddedTicksKey = "SUBATHON_AddedTicks";
-    private const string ElapsedTicksKey = "SUBATHON_ElapsedTicks";
-    private const string SessionStartKey = "SUBATHON_SessionStartTicks";
-    private const string ConfirmStartKey = "SUBATHON_ConfirmStart";
-    private const string ConfirmStartUtcKey = "SUBATHON_ConfirmStartUtc";
-    private const string ConfirmCancelKey = "SUBATHON_ConfirmCancel";
-    private const string ConfirmCancelUtcKey = "SUBATHON_ConfirmCancelUtc";
+    // Persistent State Global Variables (unified sbot_subathon_ prefix)
+    private const string GlobalPrefix = "sbot_subathon_";
+    private const string LegacyGlobalPrefix = "SUBATHON_";
+    private const string StateKey = GlobalPrefix + "State";
+    private const string AddedTicksKey = GlobalPrefix + "AddedTicks";
+    private const string ElapsedTicksKey = GlobalPrefix + "ElapsedTicks";
+    private const string SessionStartKey = GlobalPrefix + "SessionStartTicks";
+    private const string ConfirmStartKey = GlobalPrefix + "ConfirmStart";
+    private const string ConfirmStartUtcKey = GlobalPrefix + "ConfirmStartUtc";
+    private const string ConfirmCancelKey = GlobalPrefix + "ConfirmCancel";
+    private const string ConfirmCancelUtcKey = GlobalPrefix + "ConfirmCancelUtc";
 
     // Formatted Output Global Variables (for OBS / Overlays / Chat)
-    private const string OutElapsedLongKey = "SUBATHON_countdownElapsedLong";
-    private const string OutElapsedShortKey = "SUBATHON_countdownElapsedShort";
-    private const string OutRemainingLongKey = "SUBATHON_countdownRemainingLong";
-    private const string OutRemainingShortKey = "SUBATHON_countdownRemainingShort";
-    private const string OutMaxDurationLongKey = "SUBATHON_maxDurationLong";
-    private const string OutMaxDurationShortKey = "SUBATHON_maxDurationShort";
+    private const string OutElapsedLongKey = GlobalPrefix + "countdownElapsedLong";
+    private const string OutElapsedShortKey = GlobalPrefix + "countdownElapsedShort";
+    private const string OutRemainingLongKey = GlobalPrefix + "countdownRemainingLong";
+    private const string OutRemainingShortKey = GlobalPrefix + "countdownRemainingShort";
+    private const string OutMaxDurationLongKey = GlobalPrefix + "maxDurationLong";
+    private const string OutMaxDurationShortKey = GlobalPrefix + "maxDurationShort";
 
     // Config, Language & Update Global Variables
-    private const string VarLanguage = "SUBATHON_subathonLanguage";
-    private const string VarTimerId = "SUBATHON_subathonTimerId";
-    private const string VarCheckForUpdates = "SUBATHON_subathonCheckForUpdates";
-    private const string VarUpdateNotifyChat = "SUBATHON_subathonUpdateNotifyChat";
-    private const string VarScriptVersion = "SUBATHON_script_version";
-    private const string VarLatestVersion = "SUBATHON_latest_version";
-    private const string VarUpdateAvailable = "SUBATHON_update_available";
-    private const string VarLastUpdateCheckIso = "SUBATHON_last_update_check_iso";
-    private const string VarLastManualUpdateIso = "SUBATHON_last_manual_update_iso";
-    private const string VarUpdateChannel = "SUBATHON_update_channel";
-    private const string VarInstalledDevSha = "SUBATHON_installed_dev_sha";
-    private const string VarLatestDevSha = "SUBATHON_latest_dev_sha";
+    private const string VarLanguage = GlobalPrefix + "subathonLanguage";
+    private const string VarTimerId = GlobalPrefix + "subathonTimerId";
+    private const string VarCheckForUpdates = GlobalPrefix + "subathonCheckForUpdates";
+    private const string VarUpdateNotifyChat = GlobalPrefix + "subathonUpdateNotifyChat";
+    private const string VarScriptVersion = GlobalPrefix + "script_version";
+    private const string VarLatestVersion = GlobalPrefix + "latest_version";
+    private const string VarUpdateAvailable = GlobalPrefix + "update_available";
+    private const string VarLastUpdateCheckIso = GlobalPrefix + "last_update_check_iso";
+    private const string VarLastManualUpdateIso = GlobalPrefix + "last_manual_update_iso";
+    private const string VarUpdateChannel = GlobalPrefix + "update_channel";
+    private const string VarInstalledDevSha = GlobalPrefix + "installed_dev_sha";
+    private const string VarLatestDevSha = GlobalPrefix + "latest_dev_sha";
 
     // State Constants
     private const string StateStopped = "Stopped";
@@ -1162,7 +1164,7 @@ public class CPHInline
                 if (htmlUrl == GitHubReleasesFallbackUrl)
                     htmlUrl = GitHubDevBranchUrl;
 
-                string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant();
+                string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant(); installedSha = ResolveInstalledDevShaWithFolderFallback(installedSha);
                 bool isCurrentlyDev = ScriptVersion.IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool updateAvailable = !isCurrentlyDev || string.IsNullOrEmpty(installedSha) || !string.Equals(installedSha, shortSha, StringComparison.OrdinalIgnoreCase);
 
@@ -2391,11 +2393,13 @@ public class CPHInline
             string argVal = GetArgStringRaw(key);
             if (!string.IsNullOrEmpty(argVal))
             {
-                SetVar("SUBATHON_" + key, argVal);
+                SetVar(GlobalPrefix + key, argVal);
                 return argVal;
             }
 
-            string savedVal = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+            string savedVal = GetGlobalStringPreserveSpaces(GlobalPrefix + key);
+            if (string.IsNullOrEmpty(savedVal))
+                savedVal = GetGlobalStringPreserveSpaces(LegacyGlobalPrefix + key);
             if (!string.IsNullOrEmpty(savedVal))
                 return savedVal;
 
@@ -2740,7 +2744,7 @@ public class CPHInline
             {
                 string val = GetArgStringRaw(key);
                 if (!string.IsNullOrEmpty(val))
-                    SetVar("SUBATHON_" + key, val);
+                    SetVar(GlobalPrefix + key, val);
             }
         }
     }
@@ -3158,19 +3162,37 @@ public class CPHInline
         return s;
     }
 
+    private string GetLegacyOrCurrentGlobal(string unifiedKey)
+    {
+        string v = GetGlobalStringRaw(unifiedKey);
+        if (!string.IsNullOrWhiteSpace(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringRaw(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
+    private string GetLegacyOrCurrentGlobalPreserveSpaces(string unifiedKey)
+    {
+        string v = GetGlobalStringPreserveSpaces(unifiedKey);
+        if (!string.IsNullOrEmpty(v)) return v;
+        if (unifiedKey != null && unifiedKey.StartsWith(GlobalPrefix, StringComparison.Ordinal))
+            return GetGlobalStringPreserveSpaces(LegacyGlobalPrefix + unifiedKey.Substring(GlobalPrefix.Length));
+        return "";
+    }
+
     private bool HasLegacySettings()
     {
         try
         {
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarLanguage))) return true;
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarTimerId))) return true;
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarCheckForUpdates))) return true;
-            if (!string.IsNullOrWhiteSpace(GetGlobalStringRaw(VarUpdateNotifyChat))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarLanguage))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarTimerId))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarCheckForUpdates))) return true;
+            if (!string.IsNullOrWhiteSpace(GetLegacyOrCurrentGlobal(VarUpdateNotifyChat))) return true;
 
             for (int i = 0; i < MessageKeys.Length; i++)
             {
                 string key = MessageKeys[i];
-                string val = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+                string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
                 if (!string.IsNullOrEmpty(val) && !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal))
                     return true;
             }
@@ -3183,27 +3205,27 @@ public class CPHInline
     private SubathonSettings BuildSettingsFromLegacyState()
     {
         var s = new SubathonSettings();
-        string lang = GetGlobalStringRaw(VarLanguage);
+        string lang = GetLegacyOrCurrentGlobal(VarLanguage);
         if (!string.IsNullOrWhiteSpace(lang)) s.Language = NormalizeLanguage(lang);
 
-        string timerId = GetGlobalStringRaw(VarTimerId);
+        string timerId = GetLegacyOrCurrentGlobal(VarTimerId);
         if (!string.IsNullOrWhiteSpace(timerId)) s.TimerId = timerId.Trim();
 
-        string chkUpd = GetGlobalStringRaw(VarCheckForUpdates).Trim().ToLowerInvariant();
+        string chkUpd = GetLegacyOrCurrentGlobal(VarCheckForUpdates).Trim().ToLowerInvariant();
         if (chkUpd == "false" || chkUpd == "0" || chkUpd == "no") s.CheckForUpdates = false;
         else if (chkUpd == "true" || chkUpd == "1" || chkUpd == "yes") s.CheckForUpdates = true;
 
-        string notifyUpd = GetGlobalStringRaw(VarUpdateNotifyChat).Trim().ToLowerInvariant();
+        string notifyUpd = GetLegacyOrCurrentGlobal(VarUpdateNotifyChat).Trim().ToLowerInvariant();
         if (notifyUpd == "false" || notifyUpd == "0" || notifyUpd == "no") s.UpdateNotifyChat = false;
         else if (notifyUpd == "true" || notifyUpd == "1" || notifyUpd == "yes") s.UpdateNotifyChat = true;
 
-        string updChan = GetGlobalStringRaw(VarUpdateChannel);
+        string updChan = GetLegacyOrCurrentGlobal(VarUpdateChannel);
         if (!string.IsNullOrWhiteSpace(updChan)) s.UpdateChannel = NormalizeUpdateChannel(updChan);
 
         for (int i = 0; i < MessageKeys.Length; i++)
         {
             string key = MessageKeys[i];
-            string val = GetGlobalStringPreserveSpaces("SUBATHON_" + key);
+            string val = GetLegacyOrCurrentGlobalPreserveSpaces(GlobalPrefix + key);
             if (!string.IsNullOrEmpty(val) && !string.Equals(val, GetBuiltInMessage(key, "de"), StringComparison.Ordinal))
                 s.CustomMessages[key] = val;
         }
@@ -3911,15 +3933,15 @@ public class CPHInline
     <Border DockPanel.Dock=""Top"" Background=""{StaticResource BgBar}"" BorderBrush=""#2B2B38"" BorderThickness=""0,0,0,1"" Padding=""18,12"">
       <DockPanel>
         <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
-          <TextBlock Text=""⏱️"" FontSize=""22"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
-          <StackPanel>
-            <TextBlock Text=""Subathon Settings"" FontSize=""16"" FontWeight=""Bold"" Foreground=""#FFFFFF""/>
-            <TextBlock Text=""Streamer.bot Plugin · plugins\sbot_subathon\data\settings.json"" Style=""{StaticResource HintStyle}""/>
-          </StackPanel>
+          <TextBlock Text=""⏱️"" FontSize=""18"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
+          <TextBlock Text=""Subathon Settings"" FontSize=""15"" FontWeight=""Bold"" Foreground=""#F5F5FF"" VerticalAlignment=""Center""/>
+          <Border x:Name=""BdHeaderVersion"" Background=""#2E2248"" BorderBrush=""#6B3FA0"" BorderThickness=""1"" CornerRadius=""10"" Padding=""8,2"" Margin=""10,0,0,0"" VerticalAlignment=""Center"">
+            <TextBlock x:Name=""LblHeaderVersion"" Text=""v1.1.0-dev"" Foreground=""#C49BFF"" FontWeight=""Bold"" FontSize=""11""/>
+          </Border>
+          <Border x:Name=""BdChanBadge"" Background=""#3A2B12"" BorderBrush=""#B47409"" BorderThickness=""1"" CornerRadius=""10"" Padding=""8,2"" Margin=""6,0,0,0"" VerticalAlignment=""Center"">
+            <TextBlock x:Name=""TxtChanBadge"" Text=""CHANNEL: DEV"" Foreground=""#FBBF24"" FontWeight=""Bold"" FontSize=""11""/>
+          </Border>
         </StackPanel>
-        <Border x:Name=""BdHeaderVersion"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"" Background=""#25183B"" BorderBrush=""#9146FF"" BorderThickness=""1"" CornerRadius=""12"" Padding=""10,4"">
-          <TextBlock x:Name=""LblHeaderVersion"" Text=""v1.1.0-dev"" Foreground=""#D7C2FF"" FontWeight=""SemiBold"" FontSize=""11.5""/>
-        </Border>
       </DockPanel>
     </Border>
 
@@ -3937,11 +3959,14 @@ public class CPHInline
     <!-- FOOTER -->
     <Border DockPanel.Dock=""Bottom"" Background=""{StaticResource BgBar}"" BorderBrush=""#2B2B38"" BorderThickness=""0,1,0,0"" Padding=""18,10"">
       <DockPanel>
-        <TextBlock x:Name=""LblFooterStatus"" Text=""Bereit."" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" FontSize=""12""/>
+        <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+          <Ellipse Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,8,0""/>
+          <TextBlock x:Name=""LblFooterStatus"" Text=""Bereit."" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" FontSize=""12""/>
+        </StackPanel>
         <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
+          <Button x:Name=""BtnResetDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
           <Button x:Name=""BtnCancel"" Content=""Abbrechen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnApply"" Content=""💾 Übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnSaveClose"" Content=""✓ Speichern &amp; Schließen"" Style=""{StaticResource PrimaryButton}""/>
+          <Button x:Name=""BtnSaveClose"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}""/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -4133,7 +4158,7 @@ public class CPHInline
                     <TextBlock Text=""➕ Freie Global-Variable setzen"" FontWeight=""Bold"" FontSize=""11.5"" Foreground=""#C4C4DC"" Margin=""0,0,0,6""/>
                     <Grid Margin=""0,0,0,6"">
                       <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""6""/><ColumnDefinition Width=""82""/></Grid.ColumnDefinitions>
-                      <TextBox x:Name=""TxtCustomVarKey"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" ToolTip=""Variablenname (z. B. SUBATHON_Custom)""/>
+                      <TextBox x:Name=""TxtCustomVarKey"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" ToolTip=""Variablenname (z. B. sbot_subathon_custom)""/>
                       <ComboBox x:Name=""CmbCustomVarType"" Grid.Column=""2"" Style=""{StaticResource DarkComboBox}""/>
                     </Grid>
                     <Grid>
@@ -4365,11 +4390,19 @@ public class CPHInline
 
         // Header & Footer
         TextBlock lblHeaderVersion = (TextBlock)win.FindName("LblHeaderVersion");
+        Border bdChanBadge = (Border)win.FindName("BdChanBadge");
+        TextBlock txtChanBadge = (TextBlock)win.FindName("TxtChanBadge");
         TextBlock lblFooterStatus = (TextBlock)win.FindName("LblFooterStatus");
+        Button btnResetDefaults = (Button)win.FindName("BtnResetDefaults");
         Button btnCancel = (Button)win.FindName("BtnCancel");
-        Button btnApply = (Button)win.FindName("BtnApply");
         Button btnSaveClose = (Button)win.FindName("BtnSaveClose");
         lblHeaderVersion.Text = "v" + ScriptVersion;
+        bool _initDev = string.Equals(working.UpdateChannel, "dev", StringComparison.OrdinalIgnoreCase);
+        win.Title = "Subathon Settings — v" + ScriptVersion + (_initDev ? " (DEV)" : " (STABLE)");
+        txtChanBadge.Text = _initDev ? "CHANNEL: DEV" : "CHANNEL: STABLE";
+        bdChanBadge.Background = new SolidColorBrush(_initDev ? Color.FromRgb(58, 43, 18) : Color.FromRgb(20, 50, 34));
+        bdChanBadge.BorderBrush = new SolidColorBrush(_initDev ? Color.FromRgb(180, 116, 9) : Color.FromRgb(34, 197, 94));
+        txtChanBadge.Foreground = new SolidColorBrush(_initDev ? Color.FromRgb(251, 191, 36) : Color.FromRgb(74, 222, 128));
 
         // Navigation
         Button[] navBtns = new Button[]
@@ -4685,7 +4718,7 @@ public class CPHInline
                                 string _uRemSha = _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase) ? _uRemClean.Substring(4).Trim() : ((_uRemClean.LastIndexOf('(') >= 0 && _uRemClean.LastIndexOf(')') > _uRemClean.LastIndexOf('(') + 1) ? _uRemClean.Substring(_uRemClean.LastIndexOf('(') + 1, _uRemClean.LastIndexOf(')') - _uRemClean.LastIndexOf('(') - 1).Trim() : _uRemClean); if (_uRemSha.Length > 7) _uRemSha = _uRemSha.Substring(0, 7);
                                 string _uLocSha = "";
                                 try { _uLocSha = (CPH.GetGlobalVar<string>(VarInstalledDevSha, true) ?? "").Trim(); } catch { }
-                                string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
+                                _uLocSha = ResolveInstalledDevShaWithFolderFallback(_uLocSha); string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
                                 lblUpdInstalled.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
                                 txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
                             }
@@ -5432,11 +5465,19 @@ public class CPHInline
             return ok;
         };
 
-        btnApply.Click += (s, e) => applyFormToSettings();
+        btnResetDefaults.Click += (s, e) =>
+        {
+            if (MessageBox.Show(win, "Alle Einstellungen auf Standardwerte zurücksetzen? (Ein Backup wird automatisch erstellt.)", "Standardwerte", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            {
+                working = SubathonSettings.CreateDefaults();
+                SaveSettingsWithBackup(working, createBackup: true);
+                lblFooterStatus.Text = "Standardwerte wiederhergestellt & gespeichert. Fenster bitte neu öffnen.";
+            }
+        };
         btnSaveClose.Click += (s, e) =>
         {
             if (applyFormToSettings())
-                win.Close();
+                lblFooterStatus.Text = "Gespeichert • " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         };
         btnCancel.Click += (s, e) => win.Close();
 
@@ -5447,5 +5488,33 @@ public class CPHInline
         };
 
         return win;
+    }
+
+    private string ResolveInstalledDevShaWithFolderFallback(string rawSha)
+    {
+        string s = (rawSha ?? "").Trim().ToLowerInvariant();
+        if (s.StartsWith("dev-", StringComparison.Ordinal)) s = s.Substring(4).Trim();
+        if (string.IsNullOrEmpty(s))
+        {
+            try
+            {
+                string updDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "plugins", GitHubRepoName, "updates");
+                if (Directory.Exists(updDir))
+                {
+                    string latestDir = null;
+                    DateTime latestWt = DateTime.MinValue;
+                    string[] dirs = Directory.GetDirectories(updDir, "dev-*");
+                    for (int di = 0; di < dirs.Length; di++)
+                    {
+                        DateTime wt = Directory.GetLastWriteTimeUtc(dirs[di]);
+                        if (wt > latestWt) { latestWt = wt; latestDir = Path.GetFileName(dirs[di]); }
+                    }
+                    if (!string.IsNullOrEmpty(latestDir) && latestDir.Length > 4)
+                        s = latestDir.Substring(4).Trim().ToLowerInvariant();
+                }
+            }
+            catch { }
+        }
+        return s.Length > 7 ? s.Substring(0, 7) : s;
     }
 }
