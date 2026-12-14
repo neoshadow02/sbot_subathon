@@ -3933,15 +3933,15 @@ public class CPHInline
     <Border DockPanel.Dock=""Top"" Background=""{StaticResource BgBar}"" BorderBrush=""#2B2B38"" BorderThickness=""0,0,0,1"" Padding=""18,12"">
       <DockPanel>
         <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
-          <TextBlock Text=""⏱️"" FontSize=""22"" VerticalAlignment=""Center"" Margin=""0,0,10,0""/>
-          <StackPanel>
-            <TextBlock Text=""Subathon Settings"" FontSize=""16"" FontWeight=""Bold"" Foreground=""#FFFFFF""/>
-            <TextBlock Text=""Streamer.bot Plugin · plugins\sbot_subathon\data\settings.json"" Style=""{StaticResource HintStyle}""/>
-          </StackPanel>
+          <TextBlock Text=""⏱️"" FontSize=""18"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
+          <TextBlock Text=""Subathon Settings"" FontSize=""15"" FontWeight=""Bold"" Foreground=""#F5F5FF"" VerticalAlignment=""Center""/>
+          <Border x:Name=""BdHeaderVersion"" Background=""#2E2248"" BorderBrush=""#6B3FA0"" BorderThickness=""1"" CornerRadius=""10"" Padding=""8,2"" Margin=""10,0,0,0"" VerticalAlignment=""Center"">
+            <TextBlock x:Name=""LblHeaderVersion"" Text=""v1.1.0-dev"" Foreground=""#C49BFF"" FontWeight=""Bold"" FontSize=""11""/>
+          </Border>
+          <Border x:Name=""BdChanBadge"" Background=""#3A2B12"" BorderBrush=""#B47409"" BorderThickness=""1"" CornerRadius=""10"" Padding=""8,2"" Margin=""6,0,0,0"" VerticalAlignment=""Center"">
+            <TextBlock x:Name=""TxtChanBadge"" Text=""CHANNEL: DEV"" Foreground=""#FBBF24"" FontWeight=""Bold"" FontSize=""11""/>
+          </Border>
         </StackPanel>
-        <Border x:Name=""BdHeaderVersion"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" VerticalAlignment=""Center"" Background=""#25183B"" BorderBrush=""#9146FF"" BorderThickness=""1"" CornerRadius=""12"" Padding=""10,4"">
-          <TextBlock x:Name=""LblHeaderVersion"" Text=""v1.1.0-dev"" Foreground=""#D7C2FF"" FontWeight=""SemiBold"" FontSize=""11.5""/>
-        </Border>
       </DockPanel>
     </Border>
 
@@ -3959,11 +3959,14 @@ public class CPHInline
     <!-- FOOTER -->
     <Border DockPanel.Dock=""Bottom"" Background=""{StaticResource BgBar}"" BorderBrush=""#2B2B38"" BorderThickness=""0,1,0,0"" Padding=""18,10"">
       <DockPanel>
-        <TextBlock x:Name=""LblFooterStatus"" Text=""Bereit."" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" FontSize=""12""/>
+        <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
+          <Ellipse Width=""8"" Height=""8"" Fill=""#22C55E"" Margin=""0,0,8,0""/>
+          <TextBlock x:Name=""LblFooterStatus"" Text=""Bereit."" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" FontSize=""12""/>
+        </StackPanel>
         <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
+          <Button x:Name=""BtnResetDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
           <Button x:Name=""BtnCancel"" Content=""Abbrechen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnApply"" Content=""💾 Übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnSaveClose"" Content=""✓ Speichern &amp; Schließen"" Style=""{StaticResource PrimaryButton}""/>
+          <Button x:Name=""BtnSaveClose"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}""/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -4387,11 +4390,19 @@ public class CPHInline
 
         // Header & Footer
         TextBlock lblHeaderVersion = (TextBlock)win.FindName("LblHeaderVersion");
+        Border bdChanBadge = (Border)win.FindName("BdChanBadge");
+        TextBlock txtChanBadge = (TextBlock)win.FindName("TxtChanBadge");
         TextBlock lblFooterStatus = (TextBlock)win.FindName("LblFooterStatus");
+        Button btnResetDefaults = (Button)win.FindName("BtnResetDefaults");
         Button btnCancel = (Button)win.FindName("BtnCancel");
-        Button btnApply = (Button)win.FindName("BtnApply");
         Button btnSaveClose = (Button)win.FindName("BtnSaveClose");
         lblHeaderVersion.Text = "v" + ScriptVersion;
+        bool _initDev = string.Equals(working.UpdateChannel, "dev", StringComparison.OrdinalIgnoreCase);
+        win.Title = "Subathon Settings — v" + ScriptVersion + (_initDev ? " (DEV)" : " (STABLE)");
+        txtChanBadge.Text = _initDev ? "CHANNEL: DEV" : "CHANNEL: STABLE";
+        bdChanBadge.Background = new SolidColorBrush(_initDev ? Color.FromRgb(58, 43, 18) : Color.FromRgb(20, 50, 34));
+        bdChanBadge.BorderBrush = new SolidColorBrush(_initDev ? Color.FromRgb(180, 116, 9) : Color.FromRgb(34, 197, 94));
+        txtChanBadge.Foreground = new SolidColorBrush(_initDev ? Color.FromRgb(251, 191, 36) : Color.FromRgb(74, 222, 128));
 
         // Navigation
         Button[] navBtns = new Button[]
@@ -5454,11 +5465,19 @@ public class CPHInline
             return ok;
         };
 
-        btnApply.Click += (s, e) => applyFormToSettings();
+        btnResetDefaults.Click += (s, e) =>
+        {
+            if (MessageBox.Show(win, "Alle Einstellungen auf Standardwerte zurücksetzen? (Ein Backup wird automatisch erstellt.)", "Standardwerte", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            {
+                working = SubathonSettings.CreateDefaults();
+                SaveSettingsWithBackup(working, createBackup: true);
+                lblFooterStatus.Text = "Standardwerte wiederhergestellt & gespeichert. Fenster bitte neu öffnen.";
+            }
+        };
         btnSaveClose.Click += (s, e) =>
         {
             if (applyFormToSettings())
-                win.Close();
+                lblFooterStatus.Text = "Gespeichert • " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         };
         btnCancel.Click += (s, e) => win.Close();
 
