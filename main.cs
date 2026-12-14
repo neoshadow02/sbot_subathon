@@ -159,6 +159,11 @@ public class CPHInline
 
     private sealed class SubathonSettings
     {
+        public static SubathonSettings CreateDefaults()
+        {
+            return new SubathonSettings();
+        }
+
         public string TimerId { get; set; } = DefaultTimerId;
         public string DefaultStartDuration { get; set; } = "2h";
         public string MaxDurationCap { get; set; } = "";
@@ -1165,8 +1170,7 @@ public class CPHInline
                     htmlUrl = GitHubDevBranchUrl;
 
                 string installedSha = GetGlobalStringRaw(VarInstalledDevSha).Trim().ToLowerInvariant(); installedSha = ResolveInstalledDevShaWithFolderFallback(installedSha);
-                bool isCurrentlyDev = ScriptVersion.IndexOf("-dev", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool updateAvailable = !isCurrentlyDev || string.IsNullOrEmpty(installedSha) || !string.Equals(installedSha, shortSha, StringComparison.OrdinalIgnoreCase);
+                bool updateAvailable = string.IsNullOrEmpty(installedSha) || !installedSha.StartsWith(shortSha, StringComparison.OrdinalIgnoreCase);
 
                 SetVar(VarLatestDevSha, shortSha);
                 SetVar(VarLatestVersion, "dev-" + shortSha);
