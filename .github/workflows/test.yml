@@ -53,14 +53,22 @@ jobs:
               blob = base64.b64decode(b64)
               assert blob[:4] == b"SBAE"
               obj = json.loads(gzip.decompress(blob[4:]).decode("utf-8"))
-              # Find byteCode in actions
+              # Find byteCode recursively in actions/subActions
+              def find_bc(node):
+                  if isinstance(node, dict):
+                      if "byteCode" in node and node["byteCode"]:
+                          yield node["byteCode"]
+                      for v in node.values():
+                          yield from find_bc(v)
+                  elif isinstance(node, list):
+                      for item in node:
+                          yield from find_bc(item)
+
               found = False
-              for a in obj.get("data", {}).get("actions", []):
-                  for sa in a.get("subActions", []):
-                      if "byteCode" in sa and sa["byteCode"]:
-                          bc = base64.b64decode(sa["byteCode"]).replace(b"\r\n", b"\n")
-                          assert bc == main_bytes, f"{fname} byteCode != main.cs"
-                          found = True
+              for raw_bc in find_bc(obj):
+                  bc = base64.b64decode(raw_bc).replace(b"\r\n", b"\n")
+                  assert bc == main_bytes, f"{fname} byteCode != main.cs"
+                  found = True
               assert found, f"{fname} has no byteCode subAction"
               print(f"[PASS] {fname} verified (SBAE, byteCode, SHA256SUMS)")
           PY
