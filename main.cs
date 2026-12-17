@@ -3968,9 +3968,9 @@ public class CPHInline
           <TextBlock x:Name=""LblFooterStatus"" Text=""Bereit."" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" FontSize=""12""/>
         </StackPanel>
         <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
-          <Button x:Name=""BtnResetDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnSaveClose"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}""/>
-          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+          <Button x:Name=""BtnResetDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
+          <Button x:Name=""BtnSaveClose"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
+          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}""/>
         </StackPanel>
       </DockPanel>
     </Border>
