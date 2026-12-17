@@ -3969,8 +3969,8 @@ public class CPHInline
         </StackPanel>
         <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
           <Button x:Name=""BtnResetDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-          <Button x:Name=""BtnCancel"" Content=""Abbrechen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
           <Button x:Name=""BtnSaveClose"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}""/>
+          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -5257,7 +5257,7 @@ public class CPHInline
         bool pluginVarBoolDraft = false;
         bool suppressPluginVarCatChange = false;
 
-        Func<byte, byte, byte, SolidColorBrush> tab1Brush = delegate(byte r, byte g, byte b)
+        Func<byte, byte, byte, SolidColorBrush> tab1Brush = delegate (byte r, byte g, byte b)
         {
             return new SolidColorBrush(Color.FromRgb(r, g, b));
         };
@@ -5288,7 +5288,7 @@ public class CPHInline
         };
         rebuildPluginVarCategories();
 
-        Action<bool> updatePluginVarBoolDraftUi = delegate(bool val)
+        Action<bool> updatePluginVarBoolDraftUi = delegate (bool val)
         {
             pluginVarBoolDraft = val;
             btnVarBoolTrue.Opacity = val ? 1.0 : 0.45;
@@ -5313,7 +5313,7 @@ public class CPHInline
             else txtVarStrVal.Text = curVal;
         };
 
-        Action<bool> refreshPluginVarsList = delegate(bool reloadDescriptors)
+        Action<bool> refreshPluginVarsList = delegate (bool reloadDescriptors)
         {
             if (reloadDescriptors)
             {
@@ -5348,7 +5348,7 @@ public class CPHInline
             loadSelectedPluginVarIntoEditor();
         };
 
-        Action<int> selectTab1Sub = delegate(int idx)
+        Action<int> selectTab1Sub = delegate (int idx)
         {
             for (int i = 0; i < tab1SubPanels.Length; i++)
             {
@@ -5369,7 +5369,7 @@ public class CPHInline
         btnVarReload.Click += delegate { refreshPluginVarsList(true); lblFooterStatus.Text = "🔄 Alle Live-Variablen frisch aus Streamer.bot geladen."; };
         listPluginVars.SelectionChanged += delegate { loadSelectedPluginVarIntoEditor(); };
 
-        Action<long> stepPluginVarNum = delegate(long delta)
+        Action<long> stepPluginVarNum = delegate (long delta)
         {
             long cur;
             long.TryParse((txtVarIntVal.Text ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out cur);
