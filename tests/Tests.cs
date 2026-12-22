@@ -115,6 +115,15 @@ public class MockCPHBase
     public Dictionary<string, object> args = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 }
 
+public class TestableSubathon : CPHInline
+{
+    public string MockOsCulture = "de-DE";
+    protected override string GetOsCultureName() { return MockOsCulture; }
+    public string TestDetectSystemLanguage() { return DetectSystemLanguage(); }
+    public string TestResolveGuiLanguage(string lang) { return ResolveGuiLanguage(lang); }
+    public string TestUiText(string key, string lang) { return UiText(key, lang); }
+}
+
 public static class Program
 {
     private static void Assert(bool cond, string msg)
@@ -125,7 +134,7 @@ public static class Program
 
     public static int Main()
     {
-        var plugin = new CPHInline();
+        var plugin = new TestableSubathon();
         Assert(plugin != null, "sbot_subathon CPHInline instantiated");
 
         var executeMethod = typeof(CPHInline).GetMethod("Execute", BindingFlags.Public | BindingFlags.Instance);
@@ -133,6 +142,28 @@ public static class Program
 
         var saveMethod = typeof(CPHInline).GetMethod("SaveSettingsWithBackup", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
         Assert(saveMethod != null, "sbot_subathon SaveSettingsWithBackup() method exists");
+
+        var cases = new Dictionary<string, string>
+        {
+            ["de-DE"] = "de",
+            ["en-US"] = "en",
+            ["es-ES"] = "es",
+            ["fr-FR"] = "fr",
+            ["pt-BR"] = "pt-br",
+            ["pt-PT"] = "pt-br",
+            ["tr-TR"] = "tr",
+            ["nl-NL"] = "nl",
+            ["pl-PL"] = "pl",
+            ["ja-JP"] = "en"
+        };
+        foreach (var kv in cases)
+        {
+            plugin.MockOsCulture = kv.Key;
+            Assert(plugin.TestDetectSystemLanguage() == kv.Value, "OS culture " + kv.Key + " -> " + kv.Value);
+        }
+        Assert(plugin.TestResolveGuiLanguage("custom") == "en", "custom GUI base must be en");
+        Assert(plugin.TestUiText("btn_save", "custom") == "💾 Save", "custom GUI Save button must be English");
+        Assert(plugin.TestUiText("btn_save", "fr") == "💾 Enregistrer", "French GUI Save button must be French");
 
         Console.WriteLine("ALL sbot_subathon TESTS PASSED!");
         return 0;

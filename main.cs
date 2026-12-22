@@ -25,7 +25,7 @@ public class CPHInline
     // =========================================================================
     // CONSTANTS & CONFIGURATION KEYS
     // =========================================================================
-    private const string ScriptVersion = "1.1.1";
+    private const string ScriptVersion = "1.2.0";
     private const string LogTag = "[Subathon]";
     private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
@@ -178,7 +178,7 @@ public class CPHInline
         public string AddDonationPerEuro { get; set; } = "1m";
         public string AddFollow { get; set; } = "0s";
 
-        public string Language { get; set; } = "de";
+        public string Language { get; set; } = "";
         public Dictionary<string, string> CustomMessages { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public string UpdateChannel { get; set; } = DefaultUpdateChannel;
@@ -2308,6 +2308,260 @@ public class CPHInline
     }
 
     // =========================================================================
+    // MULTILINGUAL WPF GUI ENGINE (8 Languages + OS Auto-Detection + custom->en)
+    // =========================================================================
+    protected virtual string GetOsCultureName()
+    {
+        try
+        {
+            var ui = CultureInfo.CurrentUICulture;
+            if (ui != null && !string.IsNullOrEmpty(ui.Name)) return ui.Name;
+            var inst = CultureInfo.InstalledUICulture;
+            if (inst != null && !string.IsNullOrEmpty(inst.Name)) return inst.Name;
+        }
+        catch { }
+        return "en";
+    }
+
+    protected string DetectSystemLanguage()
+    {
+        string raw = (GetOsCultureName() ?? "").Trim().ToLowerInvariant().Replace("_", "-");
+        if (string.IsNullOrEmpty(raw)) return "en";
+        if (raw == "de" || raw.StartsWith("de-")) return "de";
+        if (raw == "en" || raw.StartsWith("en-")) return "en";
+        if (raw == "es" || raw.StartsWith("es-")) return "es";
+        if (raw == "fr" || raw.StartsWith("fr-")) return "fr";
+        if (raw == "pt" || raw.StartsWith("pt-")) return "pt-br";
+        if (raw == "tr" || raw.StartsWith("tr-")) return "tr";
+        if (raw == "nl" || raw.StartsWith("nl-")) return "nl";
+        if (raw == "pl" || raw.StartsWith("pl-")) return "pl";
+        return "en";
+    }
+
+    protected string ResolveGuiLanguage(string lang)
+    {
+        string normalized = NormalizeLanguage(lang);
+        return normalized == "custom" ? "en" : normalized;
+    }
+
+    private static int GetGuiLangIndex(string lang)
+    {
+        if (string.IsNullOrEmpty(lang)) return 1;
+        switch (lang.Trim().ToLowerInvariant())
+        {
+            case "de": return 0;
+            case "en": return 1;
+            case "es": return 2;
+            case "fr": return 3;
+            case "pt-br": return 4;
+            case "tr": return 5;
+            case "nl": return 6;
+            case "pl": return 7;
+            default: return 1;
+        }
+    }
+
+    // [0]=de, [1]=en, [2]=es, [3]=fr, [4]=pt-br, [5]=tr, [6]=nl, [7]=pl
+    private static readonly Dictionary<string, string[]> GuiTexts = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["hdr_title"] = new[] { "Subathon Settings", "Subathon Settings", "Ajustes de Subathon", "Paramètres Subathon", "Configurações Subathon", "Subathon Ayarları", "Subathon Instellingen", "Ustawienia Subathon" },
+        ["hdr_chan_dev"] = new[] { "CHANNEL: DEV", "CHANNEL: DEV", "CANAL: DEV", "CANAL : DEV", "CANAL: DEV", "KANAL: DEV", "KANAAL: DEV", "KANAŁ: DEV" },
+        ["hdr_chan_stable"] = new[] { "CHANNEL: STABLE", "CHANNEL: STABLE", "CANAL: STABLE", "CANAL : STABLE", "CANAL: STABLE", "KANAL: STABLE", "KANAAL: STABLE", "KANAŁ: STABLE" },
+        ["nav_0"] = new[] { "1. Subathon", "1. Subathon", "1. Subathon", "1. Subathon", "1. Subathon", "1. Subathon", "1. Subathon", "1. Subathon" },
+        ["nav_1"] = new[] { "2. Sprache & Texte", "2. Language & Texts", "2. Idioma y Textos", "2. Langue & Textes", "2. Idioma e Textos", "2. Dil ve Metinler", "2. Taal & Teksten", "2. Język i Teksty" },
+        ["nav_2"] = new[] { "3. Update & Kanal", "3. Update & Channel", "3. Actualización y Canal", "3. Mise à jour & Canal", "3. Atualização e Canal", "3. Güncelleme ve Kanal", "3. Update & Kanaal", "3. Aktualizacja i Kanał" },
+        ["nav_3"] = new[] { "4. System & Status", "4. System & Status", "4. Sistema y Estado", "4. Système & Statut", "4. Sistema e Status", "4. Sistem ve Durum", "4. Systeem & Status", "4. System i Status" },
+        ["nav_4"] = new[] { "5. Changelog", "5. Changelog", "5. Historial", "5. Changelog", "5. Changelog", "5. Değişiklikler", "5. Changelog", "5. Zmiany" },
+        ["btn_defaults"] = new[] { "↺ Standardwerte", "↺ Defaults", "↺ Predeterminados", "↺ Par défaut", "↺ Padrões", "↺ Varsayılanlar", "↺ Standaard", "↺ Domyślne" },
+        ["btn_close"] = new[] { "Schließen", "Close", "Cerrar", "Fermer", "Fechar", "Kapat", "Sluiten", "Zamknij" },
+        ["btn_save"] = new[] { "💾 Speichern", "💾 Save", "💾 Guardar", "💾 Enregistrer", "💾 Salvar", "💾 Kaydet", "💾 Opslaan", "💾 Zapisz" },
+        ["subtab_general"] = new[] { "⚙️ Allgemein", "⚙️ General", "⚙️ General", "⚙️ Général", "⚙️ Geral", "⚙️ Genel", "⚙️ Algemeen", "⚙️ Ogólne" },
+        ["subtab_vars"] = new[] { "🔧 Erweitert (Variablen)", "🔧 Advanced (Variables)", "🔧 Avanzado (Variables)", "🔧 Avancé (Variables)", "🔧 Avançado (Variáveis)", "🔧 Gelişmiş (Değişkenler)", "🔧 Geavanceerd (Variabelen)", "🔧 Zaawansowane (Zmienne)" },
+        ["t1_events_title"] = new[] { "🎁 ZEIT-ADDITIONEN PRO EVENT", "🎁 TIME ADDITIONS PER EVENT", "🎁 TIEMPO AÑADIDO POR EVENTO", "🎁 AJOUTS DE TEMPS PAR ÉVÉNEMENT", "🎁 ADIÇÕES DE TEMPO POR EVENTO", "🎁 ETKİNLİK BAŞINA SÜRE EKLEME", "🎁 TIJDTOEVOEGINGEN PER EVENT", "🎁 DODAWANIE CZASU ZA WYDARZENIA" },
+        ["t1_sub1"] = new[] { "Tier 1 Sub", "Tier 1 Sub", "Sub Nivel 1", "Abo Niveau 1", "Sub Nível 1", "Seviye 1 Abonelik", "Tier 1 Sub", "Sub Poziom 1" },
+        ["t1_sub1_hint"] = new[] { "Zeit-Addition (z. B. 5m, 300s)", "Time addition (e.g. 5m, 300s)", "Tiempo añadido (ej. 5m, 300s)", "Temps ajouté (ex. 5m, 300s)", "Tempo adicionado (ex. 5m, 300s)", "Süre ekleme (örn. 5m, 300s)", "Tijdtoevoeging (bijv. 5m, 300s)", "Dodany czas (np. 5m, 300s)" },
+        ["t1_sub2"] = new[] { "Tier 2 Sub", "Tier 2 Sub", "Sub Nivel 2", "Abo Niveau 2", "Sub Nível 2", "Seviye 2 Abonelik", "Tier 2 Sub", "Sub Poziom 2" },
+        ["t1_sub2_hint"] = new[] { "Zeit-Addition (z. B. 10m)", "Time addition (e.g. 10m)", "Tiempo añadido (ej. 10m)", "Temps ajouté (ex. 10m)", "Tempo adicionado (ex. 10m)", "Süre ekleme (örn. 10m)", "Tijdtoevoeging (bijv. 10m)", "Dodany czas (np. 10m)" },
+        ["t1_sub3"] = new[] { "Tier 3 Sub", "Tier 3 Sub", "Sub Nivel 3", "Abo Niveau 3", "Sub Nível 3", "Seviye 3 Abonelik", "Tier 3 Sub", "Sub Poziom 3" },
+        ["t1_sub3_hint"] = new[] { "Zeit-Addition (z. B. 20m)", "Time addition (e.g. 20m)", "Tiempo añadido (ej. 20m)", "Temps ajouté (ex. 20m)", "Tempo adicionado (ex. 20m)", "Süre ekleme (örn. 20m)", "Tijdtoevoeging (bijv. 20m)", "Dodany czas (np. 20m)" },
+        ["t1_gift"] = new[] { "Gift Sub (pro Sub)", "Gift Sub (per sub)", "Sub regalada (por sub)", "Sub offert (par sub)", "Sub de presente (por sub)", "Hediye Abonelik (abonelik başı)", "Gift Sub (per sub)", "Podarowany Sub (za suba)" },
+        ["t1_gift_hint"] = new[] { "Zeit-Addition pro verschenktem Sub", "Time addition per gifted sub", "Tiempo añadido por sub regalada", "Temps ajouté par abonnement offert", "Tempo adicionado por sub presenteado", "Hediye edilen her abonelik için süre", "Tijdtoevoeging per weggegeven sub", "Dodany czas za każdego podarowanego suba" },
+        ["t1_bits"] = new[] { "Bits (pro 100 Bits)", "Bits (per 100 bits)", "Bits (por 100 bits)", "Bits (par 100 bits)", "Bits (por 100 bits)", "Bitler (100 bit başına)", "Bits (per 100 bits)", "Bity (za 100 bitów)" },
+        ["t1_bits_hint"] = new[] { "Zeit-Addition pro 100 Bits", "Time addition per 100 bits", "Tiempo añadido por 100 bits", "Temps ajouté par 100 bits", "Tempo adicionado por 100 bits", "Her 100 bit için süre ekleme", "Tijdtoevoeging per 100 bits", "Dodany czas za 100 bitów" },
+        ["t1_don"] = new[] { "Donation (pro 1 €)", "Donation (per €1)", "Donación (por 1 €)", "Don (par 1 €)", "Doação (por 1 €)", "Bağış (1 € başına)", "Donatie (per €1)", "Donejt (za 1 €)" },
+        ["t1_don_hint"] = new[] { "Zeit-Addition pro 1 € Spende", "Time addition per €1 donation", "Tiempo añadido por 1 € donado", "Temps ajouté par 1 € de don", "Tempo adicionado por 1 € doado", "Her 1 € bağış için süre ekleme", "Tijdtoevoeging per €1 donatie", "Dodany czas za 1 € donejtu" },
+        ["t1_follow"] = new[] { "Follow", "Follow", "Follow", "Follow", "Follow", "Takip", "Follow", "Follow" },
+        ["t1_follow_hint"] = new[] { "0s = deaktiviert", "0s = disabled", "0s = desactivado", "0s = désactivé", "0s = desativado", "0s = devre dışı", "0s = uitgeschakeld", "0s = wyłączone" },
+        ["t1_limits_title"] = new[] { "⏳ LIMITS & VERHALTEN", "⏳ LIMITS & BEHAVIOR", "⏳ LÍMITES Y COMPORTAMIENTO", "⏳ LIMITES & COMPORTEMENT", "⏳ LIMITES E COMPORTAMENTO", "⏳ LİMİTLER VE DAVRANIŞ", "⏳ LIMIETEN & GEDRAG", "⏳ LIMITY I ZACHOWANIE" },
+        ["t1_start_lbl"] = new[] { "Standard-Startdauer", "Default Start Duration", "Duración inicial predeterminada", "Durée initiale par défaut", "Duração inicial padrão", "Varsayılan Başlangıç Süresi", "Standaard startduur", "Domyślny czas startowy" },
+        ["t1_start_hint"] = new[] { "z. B. 2h, 1d 12h, 90m", "e.g. 2h, 1d 12h, 90m", "ej. 2h, 1d 12h, 90m", "ex. 2h, 1d 12h, 90m", "ex. 2h, 1d 12h, 90m", "örn. 2h, 1d 12h, 90m", "bijv. 2h, 1d 12h, 90m", "np. 2h, 1d 12h, 90m" },
+        ["t1_cap_lbl"] = new[] { "Maximale Gesamtdauer (Cap)", "Maximum Total Duration (Cap)", "Duración máxima total (Cap)", "Durée totale maximale (Cap)", "Duração máxima total (Cap)", "Maksimum Toplam Süre (Limit)", "Maximale totale duur (Cap)", "Maksymalny łączny czas (Cap)" },
+        ["t1_cap_hint"] = new[] { "Leer = unbegrenzt (z. B. 24h, 7d)", "Empty = unlimited (e.g. 24h, 7d)", "Vacío = ilimitado (ej. 24h, 7d)", "Vide = illimité (ex. 24h, 7d)", "Vazio = ilimitado (ex. 24h, 7d)", "Boş = sınırsız (örn. 24h, 7d)", "Leeg = onbeperkt (bijv. 24h, 7d)", "Puste = bez limitu (np. 24h, 7d)" },
+        ["t1_timer_lbl"] = new[] { "Streamer.bot Timer-ID", "Streamer.bot Timer ID", "ID de temporizador Streamer.bot", "ID du minuteur Streamer.bot", "ID do timer Streamer.bot", "Streamer.bot Zamanlayıcı Kimliği", "Streamer.bot Timer-ID", "ID timera Streamer.bot" },
+        ["t1_timer_hint"] = new[] { "GUID des 1-Sekunden-Core-Timers", "GUID of the 1-second core timer", "GUID del temporizador central de 1s", "GUID du minuteur principal 1s", "GUID do timer principal de 1s", "1 saniyelik ana zamanlayıcının GUID'i", "GUID van de 1-seconde core-timer", "GUID 1-sekundowego timera" },
+        ["t1_chk_revive"] = new[] { "Beendeten Subathon bei Zeit-Addition wiederbeleben", "Revive ended subathon when time is added", "Reactivar subathon terminado al añadir tiempo", "Réactiver un subathon terminé lors d'un ajout de temps", "Reativar subathon encerrado ao adicionar tempo", "Süre eklendiğinde biten subathon'u yeniden başlat", "Beëindigde subathon hervatten bij tijdtoevoeging", "Wznów zakończony subathon po dodaniu czasu" },
+        ["t1_chk_autopause"] = new[] { "Bei Ablauf automatisch pausieren statt beenden", "Automatically pause on expiration instead of ending", "Pausar automáticamente al finalizar en lugar de terminar", "Mettre en pause automatiquement à la fin au lieu de terminer", "Pausar automaticamente ao expirar em vez de encerrar", "Süre dolduğunda bitirmek yerine otomatik duraklat", "Automatisch pauzeren bij aflopen i.p.v. beëindigen", "Automatycznie wstrzymaj po upływie czasu zamiast kończyć" },
+        ["t1_unlimited"] = new[] { "Unbegrenzt", "Unlimited", "Ilimitado", "Illimité", "Ilimitado", "Sınırsız", "Onbeperkt", "Bez limitu" },
+        ["t1_summary_fmt"] = new[] { "Startdauer: {0} · Cap: {1} · Sub T1/T2/T3: {2} / {3} / {4} · Gift: {5} · 100 Bits: {6}", "Start: {0} · Cap: {1} · Sub T1/T2/T3: {2} / {3} / {4} · Gift: {5} · 100 Bits: {6}", "Inicio: {0} · Cap: {1} · Sub T1/T2/T3: {2} / {3} / {4} · Gift: {5} · 100 Bits: {6}", "Départ : {0} · Cap : {1} · Sub T1/T2/T3 : {2} / {3} / {4} · Gift : {5} · 100 Bits : {6}", "Início: {0} · Cap: {1} · Sub T1/T2/T3: {2} / {3} / {4} · Gift: {5} · 100 Bits: {6}", "Başlangıç: {0} · Limit: {1} · Sub T1/T2/T3: {2} / {3} / {4} · Hediye: {5} · 100 Bit: {6}", "Start: {0} · Cap: {1} · Sub T1/T2/T3: {2} / {3} / {4} · Gift: {5} · 100 Bits: {6}", "Start: {0} · Cap: {1} · Sub T1/T2/T3: {2} / {3} / {4} · Gift: {5} · 100 Bitów: {6}" },
+        ["var_all_cats"] = new[] { "Alle Kategorien", "All Categories", "Todas las categorías", "Toutes les catégories", "Todas as categorias", "Tüm Kategoriler", "Alle categorieën", "Wszystkie kategorie" },
+        ["var_search_tip"] = new[] { "Nach Variablenname oder Beschreibung filtern", "Filter by variable name or description", "Filtrar por nombre de variable o descripción", "Filtrer par nom de variable ou description", "Filtrar por nome da variável ou descrição", "Değişken adına veya açıklamasına göre filtrele", "Filteren op variabelenaam of beschrijving", "Filtruj według nazwy zmiennej lub opisu" },
+        ["var_btn_reload"] = new[] { "🔄 Live laden", "🔄 Reload Live", "🔄 Recargar", "🔄 Recharger", "🔄 Recarregar", "🔄 Yenile", "🔄 Herladen", "🔄 Odśwież" },
+        ["var_list_title"] = new[] { "📋 STREAMER.BOT GLOBAL VARIABLES (LIVE)", "📋 STREAMER.BOT GLOBAL VARIABLES (LIVE)", "📋 VARIABLES GLOBALES DE STREAMER.BOT (LIVE)", "📋 VARIABLES GLOBALES STREAMER.BOT (LIVE)", "📋 VARIÁVEIS GLOBAIS DO STREAMER.BOT (LIVE)", "📋 STREAMER.BOT GENEL DEĞİŞKENLERİ (CANLI)", "📋 STREAMER.BOT GLOBALE VARIABELEN (LIVE)", "📋 ZMIENNE GLOBALNE STREAMER.BOT (LIVE)" },
+        ["var_edit_title"] = new[] { "✏️ WERT KORRIGIEREN / LIVE SETZEN", "✏️ EDIT / SET LIVE VALUE", "✏️ EDITAR / ESTABLECER VALOR EN VIVO", "✏️ MODIFIER / DÉFINIR EN DIRECT", "✏️ EDITAR / DEFINIR VALOR AO VIVO", "✏️ DEĞERİ DÜZENLE / CANLI AYARLA", "✏️ WAARDE BEWERKEN / LIVE INSTELLEN", "✏️ EDYTUJ / USTAW NA ŻYWO" },
+        ["var_select_hint"] = new[] { "Wähle links eine Variable aus.", "Select a variable on the left.", "Selecciona una variable a la izquierda.", "Sélectionnez une variable à gauche.", "Selecione uma variável à esquerda.", "Soldan bir değişken seçin.", "Selecteer links een variabele.", "Wybierz zmienną po lewej." },
+        ["var_int_lbl"] = new[] { "Ganzzahl-Wert:", "Integer Value:", "Valor entero:", "Valeur entière :", "Valor inteiro:", "Tam Sayı Değeri:", "Geheel getal:", "Wartość całkowita:" },
+        ["var_bool_lbl"] = new[] { "Status (Boolean):", "Status (Boolean):", "Estado (Booleano):", "Statut (Booléen) :", "Status (Booleano):", "Durum (Boolean):", "Status (Boolean):", "Status (Boolean):" },
+        ["var_str_lbl"] = new[] { "Text-Wert:", "Text Value:", "Valor de texto:", "Valeur texte :", "Valor de texto:", "Metin Değeri:", "Tekstwaarde:", "Wartość tekstowa:" },
+        ["var_btn_apply"] = new[] { "✅ Live setzen", "✅ Set Live", "✅ Aplicar", "✅ Appliquer", "✅ Aplicar", "✅ Uygula", "✅ Toepassen", "✅ Zastosuj" },
+        ["var_btn_reset"] = new[] { "↺ Standard", "↺ Default", "↺ Predet.", "↺ Défaut", "↺ Padrão", "↺ Varsayılan", "↺ Standaard", "↺ Domyślna" },
+        ["var_unset_tip"] = new[] { "Variable in Streamer.bot löschen (Unset)", "Delete variable in Streamer.bot (Unset)", "Eliminar variable en Streamer.bot (Unset)", "Supprimer la variable dans Streamer.bot (Unset)", "Excluir variável no Streamer.bot (Unset)", "Streamer.bot'ta değişkeni sil (Unset)", "Variabele verwijderen in Streamer.bot (Unset)", "Usuń zmienną w Streamer.bot (Unset)" },
+        ["var_custom_title"] = new[] { "➕ Freie Global-Variable setzen", "➕ Set Custom Global Variable", "➕ Establecer variable global libre", "➕ Définir une variable globale libre", "➕ Definir variável global livre", "➕ Özel Genel Değişken Ayarla", "➕ Vrije globale variabele instellen", "➕ Ustaw dowolną zmienną globalną" },
+        ["var_custom_apply"] = new[] { "Setzen", "Set", "Fijar", "Définir", "Definir", "Ayarla", "Instellen", "Ustaw" },
+        ["var_status_reloaded"] = new[] { "🔄 Alle Live-Variablen frisch aus Streamer.bot geladen.", "🔄 Reloaded all live variables from Streamer.bot.", "🔄 Variables en vivo recargadas desde Streamer.bot.", "🔄 Variables en direct rechargées depuis Streamer.bot.", "🔄 Variáveis ao vivo recarregadas do Streamer.bot.", "🔄 Tüm canlı değişkenler Streamer.bot'tan yenilendi.", "🔄 Alle live-variabelen opnieuw geladen uit Streamer.bot.", "🔄 Przeładowano zmienne na żywo ze Streamer.bot." },
+        ["var_status_applied"] = new[] { "✅ Live gesetzt: {0} = {1}", "✅ Set live: {0} = {1}", "✅ Aplicado: {0} = {1}", "✅ Défini : {0} = {1}", "✅ Definido: {0} = {1}", "✅ Ayarlandı: {0} = {1}", "✅ Ingesteld: {0} = {1}", "✅ Ustawiono: {0} = {1}" },
+        ["var_status_reset"] = new[] { "↺ Auf Standard zurückgesetzt: {0} = {1}", "↺ Reset to default: {0} = {1}", "↺ Restablecido: {0} = {1}", "↺ Réinitialisé : {0} = {1}", "↺ Redefinido: {0} = {1}", "↺ Sıfırlandı: {0} = {1}", "↺ Gereset: {0} = {1}", "↺ Przywrócono: {0} = {1}" },
+        ["var_status_unset"] = new[] { "🗑️ Variable gelöscht (Unset): {0}", "🗑️ Variable deleted (Unset): {0}", "🗑️ Variable eliminada (Unset): {0}", "🗑️ Variable supprimée (Unset) : {0}", "🗑️ Variável excluída (Unset): {0}", "🗑️ Değişken silindi (Unset): {0}", "🗑️ Variabele verwijderd (Unset): {0}", "🗑️ Usunięto zmienną (Unset): {0}" },
+        ["var_status_unset_err"] = new[] { "⚠️ Unset fehlgeschlagen: {0}", "⚠️ Unset failed: {0}", "⚠️ Error al eliminar: {0}", "⚠️ Échec de suppression : {0}", "⚠️ Falha ao excluir: {0}", "⚠️ Silme başarısız: {0}", "⚠️ Verwijderen mislukt: {0}", "⚠️ Błąd usuwania: {0}" },
+        ["var_status_custom_ok"] = new[] { "✅ Freie Variable live gesetzt: {0} ({1}) = {2}", "✅ Custom variable set live: {0} ({1}) = {2}", "✅ Variable libre aplicada: {0} ({1}) = {2}", "✅ Variable libre définie : {0} ({1}) = {2}", "✅ Variável livre definida: {0} ({1}) = {2}", "✅ Özel değişken ayarlandı: {0} ({1}) = {2}", "✅ Vrije variabele ingesteld: {0} ({1}) = {2}", "✅ Ustawiono zmienną: {0} ({1}) = {2}" },
+        ["lang_lbl"] = new[] { "Sprache (subathonLanguage):", "Language (subathonLanguage):", "Idioma (subathonLanguage):", "Langue (subathonLanguage) :", "Idioma (subathonLanguage):", "Dil (subathonLanguage):", "Taal (subathonLanguage):", "Język (subathonLanguage):" },
+        ["lang_btn_tpl"] = new[] { "📋 Vorlage übernehmen", "📋 Copy Template", "📋 Copiar plantilla", "📋 Copier le modèle", "📋 Copiar modelo", "📋 Şablonu Kopyala", "📋 Sjabloon kopiëren", "📋 Kopiuj szablon" },
+        ["lang_btn_reset"] = new[] { "↺ Custom-Texte leeren", "↺ Clear Custom Texts", "↺ Limpiar textos custom", "↺ Effacer textes custom", "↺ Limpar textos custom", "↺ Özel Metinleri Temizle", "↺ Eigen teksten wissen", "↺ Wyczyść własne teksty" },
+        ["lang_keys_title"] = new[] { "📂 NACHRICHTEN-KEYS (30 TEXTE)", "📂 MESSAGE KEYS (30 TEXTS)", "📂 CLAVES DE MENSAJE (30 TEXTOS)", "📂 CLÉS DE MESSAGE (30 TEXTES)", "📂 CHAVES DE MENSAGEM (30 TEXTOS)", "📂 MESAJ ANAHTARLARI (30 METİN)", "📂 BERICHTSLEUTELS (30 TEKSTEN)", "📂 KLUCZE WIADOMOŚCI (30 TEKSTÓW)" },
+        ["lang_editor_title"] = new[] { "✏️ EDITOR", "✏️ EDITOR", "✏️ EDITOR", "✏️ ÉDITEUR", "✏️ EDITOR", "✏️ DÜZENLEYİCİ", "✏️ EDITOR", "✏️ EDYTOR" },
+        ["lang_placeholders_hint"] = new[] { "Klickbare Platzhalter (fügt an Cursor-Position ein):", "Clickable placeholders (inserts at cursor position):", "Marcadores clicables (inserta en el cursor):", "Variables cliquables (insère au curseur) :", "Marcadores clicáveis (insere no cursor):", "Tıklanabilir yer tutucular (imleç konumuna ekler):", "Klikbare tijdelijke aanduidingen (voegt in bij cursor):", "Klikalne znaczniki (wstawia w pozycji kursora):" },
+        ["lang_preview_prefix"] = new[] { "💬 Vorschau: ", "💬 Preview: ", "💬 Vista previa: ", "💬 Aperçu : ", "💬 Prévia: ", "💬 Önizleme: ", "💬 Voorbeeld: ", "💬 Podgląd: " },
+        ["lang_tpl_loaded"] = new[] { "Vorlage '{0}' in Custom-Texte übernommen.", "Template '{0}' copied to custom texts.", "Plantilla '{0}' copiada a textos personalizados.", "Modèle '{0}' copié dans les textes personnalisés.", "Modelo '{0}' copiado para textos personalizados.", "'{0}' şablonu özel metinlere kopyalandı.", "Sjabloon '{0}' gekopieerd naar eigen teksten.", "Szablon '{0}' skopiowany do własnych tekstów." },
+        ["lang_custom_cleared"] = new[] { "Custom-Texte zurückgesetzt.", "Custom texts cleared.", "Textos personalizados borrados.", "Textes personnalisés effacés.", "Textos personalizados limpos.", "Özel metinler temizlendi.", "Eigen teksten gewist.", "Wyczyszczono własne teksty." },
+        ["upd_chan_title"] = new[] { "📡 UPDATE-KANAL & AUTOMATIK", "📡 UPDATE CHANNEL & AUTOMATION", "📡 CANAL DE ACTUALIZACIÓN Y AUTOMATIZACIÓN", "📡 CANAL DE MISE À JOUR & AUTOMATISATION", "📡 CANAL DE ATUALIZAÇÃO E AUTOMAÇÃO", "📡 GÜNCELLEME KANALI VE OTOMASYON", "📡 UPDATEKANAAL & AUTOMATISERING", "📡 KANAŁ AKTUALIZACJI I AUTOMATYZACJA" },
+        ["upd_stable_radio"] = new[] { "📦 Stable (GitHub-Releases)", "📦 Stable (GitHub Releases)", "📦 Stable (Lanzamientos de GitHub)", "📦 Stable (Releases GitHub)", "📦 Stable (Releases do GitHub)", "📦 Stable (GitHub Sürümleri)", "📦 Stable (GitHub Releases)", "📦 Stable (Wydania GitHub)" },
+        ["upd_stable_hint"] = new[] { "Stabile Releases von main.", "Stable releases from main.", "Versiones estables desde main.", "Versions stables depuis main.", "Versões estáveis do branch main.", "main dalından kararlı sürümler.", "Stabiele releases van main.", "Stabilne wydania z gałęzi main." },
+        ["upd_dev_radio"] = new[] { "🧪 Dev / Beta (dev-Branch)", "🧪 Dev / Beta (dev branch)", "🧪 Dev / Beta (rama dev)", "🧪 Dev / Bêta (branche dev)", "🧪 Dev / Beta (branch dev)", "🧪 Dev / Beta (dev dalı)", "🧪 Dev / Beta (dev-branch)", "🧪 Dev / Beta (gałąź dev)" },
+        ["upd_dev_hint"] = new[] { "Neueste Builds direkt vom dev-Branch.", "Latest builds directly from the dev branch.", "Últimas compilaciones directamente de la rama dev.", "Dernières versions directement depuis la branche dev.", "Compilações mais recentes diretamente do branch dev.", "Doğrudan dev dalından en yeni derlemeler.", "Nieuwste builds direct van de dev-branch.", "Najnowsze kompilacje bezpośrednio z gałęzi dev." },
+        ["upd_auto_chk"] = new[] { "Automatisch auf Updates prüfen (alle 24h)", "Automatically check for updates (every 24h)", "Comprobar actualizaciones automáticamente (cada 24h)", "Vérifier automatiquement les mises à jour (toutes les 24h)", "Verificar atualizações automaticamente (a cada 24h)", "Güncellemeleri otomatik kontrol et (her 24 saatte)", "Automatisch controleren op updates (elke 24u)", "Automatycznie sprawdzaj aktualizacje (co 24h)" },
+        ["upd_notify_chk"] = new[] { "Bei neuem Update im Twitch-Chat benachrichtigen", "Notify in Twitch chat when an update is available", "Notificar en el chat de Twitch si hay actualización", "Notifier dans le chat Twitch en cas de mise à jour", "Notificar no chat da Twitch quando houver atualização", "Yeni güncellemede Twitch sohbetinde bildir", "Melden in Twitch-chat bij een nieuwe update", "Powiadamiaj na czacie Twitch o nowej aktualizacji" },
+        ["upd_tok_title"] = new[] { "🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)", "🔑 GITHUB TOKEN (OPTIONAL, DPAPI-ENCRYPTED)", "🔑 TOKEN DE GITHUB (OPCIONAL, CIFRADO DPAPI)", "🔑 JETON GITHUB (OPTIONNEL, CHIFFRÉ DPAPI)", "🔑 TOKEN GITHUB (OPCIONAL, CRIPTOGRAFADO DPAPI)", "🔑 GITHUB TOKENİ (İSTEĞE BAĞLI, DPAPI ŞİFRELİ)", "🔑 GITHUB-TOKEN (OPTIONEEL, DPAPI-VERSLEUTELD)", "🔑 TOKEN GITHUB (OPCJONALNY, SZYFROWANY DPAPI)" },
+        ["upd_tok_save"] = new[] { "🔒 Token verschlüsselt speichern", "🔒 Save Encrypted Token", "🔒 Guardar token cifrado", "🔒 Enregistrer le jeton chiffré", "🔒 Salvar token criptografado", "🔒 Şifreli Tokeni Kaydet", "🔒 Token versleuteld opslaan", "🔒 Zapisz zaszyfrowany token" },
+        ["upd_tok_clear"] = new[] { "🗑️ Entfernen", "🗑️ Remove", "🗑️ Eliminar", "🗑️ Supprimer", "🗑️ Remover", "🗑️ Kaldır", "🗑️ Verwijderen", "🗑️ Usuń" },
+        ["upd_tok_dpapi"] = new[] { "🔒 Gespeichert in data\\github_token.txt (Windows DPAPI verschlüsselt)", "🔒 Saved in data\\github_token.txt (Windows DPAPI encrypted)", "🔒 Guardado en data\\github_token.txt (cifrado DPAPI)", "🔒 Enregistré dans data\\github_token.txt (chiffré DPAPI)", "🔒 Salvo em data\\github_token.txt (criptografado DPAPI)", "🔒 data\\github_token.txt içinde kayıtlı (DPAPI şifreli)", "🔒 Opgeslagen in data\\github_token.txt (DPAPI-versleuteld)", "🔒 Zapisano w data\\github_token.txt (szyfrowane DPAPI)" },
+        ["upd_tok_plain"] = new[] { "⚠️ Klartext in data\\github_token.txt gefunden (wird beim Prüfen migriert)", "⚠️ Plaintext found in data\\github_token.txt (migrated on check)", "⚠️ Texto plano en data\\github_token.txt (se migrará)", "⚠️ Texte brut dans data\\github_token.txt (migré à la vérification)", "⚠️ Texto simples em data\\github_token.txt (será migrado)", "⚠️ data\\github_token.txt düz metin (kontrolde aktarılacak)", "⚠️ Platte tekst in data\\github_token.txt (wordt gemigreerd)", "⚠️ Zwykły tekst w data\\github_token.txt (zostanie zmigrowany)" },
+        ["upd_tok_env"] = new[] { "🌐 Aktiv über Umgebungsvariable {0}", "🌐 Active via environment variable {0}", "🌐 Activo mediante variable de entorno {0}", "🌐 Actif via la variable d'environnement {0}", "🌐 Ativo via variável de ambiente {0}", "🌐 {0} ortam değişkeni üzerinden aktif", "🌐 Actief via omgevingsvariabele {0}", "🌐 Aktywny przez zmienną środowiskową {0}" },
+        ["upd_tok_none"] = new[] { "Kein Token hinterlegt (nur für private Repos oder höhere API-Limits nötig)", "No token set (only needed for private repos or higher API limits)", "Sin token (solo necesario para repos privados o límites más altos)", "Aucun jeton défini (uniquement pour dépôts privés ou limites API)", "Nenhum token definido (apenas para repos privados ou limites de API)", "Token yok (yalnızca özel depolar veya yüksek API limitleri için)", "Geen token ingesteld (alleen nodig voor privé-repo's of API-limieten)", "Brak tokena (wymagany tylko dla prywatnych repozytoriów lub limitów API)" },
+        ["upd_tok_saved"] = new[] { "🔒 GitHub-Token DPAPI-verschlüsselt gespeichert.", "🔒 GitHub token saved (DPAPI encrypted).", "🔒 Token de GitHub guardado (cifrado DPAPI).", "🔒 Jeton GitHub enregistré (chiffré DPAPI).", "🔒 Token do GitHub salvo (criptografado DPAPI).", "🔒 GitHub tokeni DPAPI şifreli kaydedildi.", "🔒 GitHub-token DPAPI-versleuteld opgeslagen.", "🔒 Zapisano token GitHub (zaszyfrowany DPAPI)." },
+        ["upd_tok_removed"] = new[] { "🗑️ GitHub-Token entfernt.", "🗑️ GitHub token removed.", "🗑️ Token de GitHub eliminado.", "🗑️ Jeton GitHub supprimé.", "🗑️ Token do GitHub removido.", "🗑️ GitHub tokeni kaldırıldı.", "🗑️ GitHub-token verwijderd.", "🗑️ Usunięto token GitHub." },
+        ["upd_ctrl_title"] = new[] { "🚀 UPDATE-STEUERUNG", "🚀 UPDATE CONTROLS", "🚀 CONTROL DE ACTUALIZACIONES", "🚀 CONTRÔLE DES MISES À JOUR", "🚀 CONTROLE DE ATUALIZAÇÕES", "🚀 GÜNCELLEME KONTROLÜ", "🚀 UPDATEBEHEER", "🚀 STEROWANIE AKTUALIZACJĄ" },
+        ["upd_installed_lbl"] = new[] { "Installierte Version:", "Installed Version:", "Versión instalada:", "Version installée :", "Versão instalada:", "Yüklü Sürüm:", "Geïnstalleerde versie:", "Zainstalowana wersja:" },
+        ["upd_remote_checking"] = new[] { "Remote-Version: wird geprüft...", "Remote Version: checking...", "Versión remota: comprobando...", "Version distante : vérification...", "Versão remota: verificando...", "Uzak Sürüm: kontrol ediliyor...", "Remote versie: controleren...", "Wersja zdalna: sprawdzanie..." },
+        ["upd_status_checking"] = new[] { "Automatischer Abgleich mit GitHub läuft...", "Syncing with GitHub...", "Sincronizando con GitHub...", "Synchronisation avec GitHub...", "Sincronizando com o GitHub...", "GitHub ile eşitleniyor...", "Synchroniseren met GitHub...", "Synchronizacja z GitHub..." },
+        ["upd_btn_check"] = new[] { "🔍 Jetzt auf Updates prüfen", "🔍 Check for Updates Now", "🔍 Comprobar actualizaciones ahora", "🔍 Vérifier les mises à jour", "🔍 Verificar atualizações agora", "🔍 Şimdi Güncellemeleri Kontrol Et", "🔍 Nu op updates controleren", "🔍 Sprawdź aktualizacje teraz" },
+        ["upd_btn_dl"] = new[] { "⬇️ Update herunterladen (update.sb)", "⬇️ Download Update (update.sb)", "⬇️ Descargar actualización (update.sb)", "⬇️ Télécharger la mise à jour (update.sb)", "⬇️ Baixar atualização (update.sb)", "⬇️ Güncellemeyi İndir (update.sb)", "⬇️ Update downloaden (update.sb)", "⬇️ Pobierz aktualizację (update.sb)" },
+        ["upd_btn_rb"] = new[] { "⏪ Rollback auf letztes Stable-Release", "⏪ Rollback to Latest Stable Release", "⏪ Volver a la última versión Stable", "⏪ Revenir à la dernière version Stable", "⏪ Reverter para a última Stable", "⏪ Son Kararlı Sürüme Geri Dön", "⏪ Terugzetten naar laatste Stable", "⏪ Przywróć ostatnią wersję Stable" },
+        ["upd_btn_open"] = new[] { "📂 Update-Ordner öffnen", "📂 Open Updates Folder", "📂 Abrir carpeta de actualizaciones", "📂 Ouvrir le dossier des mises à jour", "📂 Abrir pasta de atualizações", "📂 Güncelleme Klasörünü Aç", "📂 Updatemap openen", "📂 Otwórz folder aktualizacji" },
+        ["upd_remote_unknown"] = new[] { "Remote-Version: unbekannt", "Remote Version: unknown", "Versión remota: desconocida", "Version distante : inconnue", "Versão remota: desconhecida", "Uzak Sürüm: bilinmiyor", "Remote versie: onbekend", "Wersja zdalna: nieznana" },
+        ["upd_remote_fmt"] = new[] { "Remote-Version: {0}", "Remote Version: {0}", "Versión remota: {0}", "Version distante : {0}", "Versão remota: {0}", "Uzak Sürüm: {0}", "Remote versie: {0}", "Wersja zdalna: {0}" },
+        ["upd_status_unknown"] = new[] { "Status unbekannt ({0})", "Status unknown ({0})", "Estado desconocido ({0})", "Statut inconnu ({0})", "Status desconhecido ({0})", "Durum bilinmiyor ({0})", "Status onbekend ({0})", "Status nieznany ({0})" },
+        ["upd_status_outdated"] = new[] { "Update erforderlich! Neue Version auf GitHub verfügbar.", "Update required! New version available on GitHub.", "¡Actualización requerida! Nueva versión disponible en GitHub.", "Mise à jour requise ! Nouvelle version disponible sur GitHub.", "Atualização necessária! Nova versão disponível no GitHub.", "Güncelleme gerekli! GitHub'da yeni sürüm mevcut.", "Update vereist! Nieuwe versie beschikbaar op GitHub.", "Wymagana aktualizacja! Nowa wersja dostępna na GitHub." },
+        ["upd_status_ok"] = new[] { "Aktuell — du nutzt die neueste Version.", "Up to date — you are running the latest version.", "Actualizado — usas la última versión.", "À jour — vous utilisez la dernière version.", "Atualizado — você está usando a versão mais recente.", "Güncel — en son sürümü kullanıyorsunuz.", "Up-to-date — je gebruikt de nieuwste versie.", "Aktualna — korzystasz z najnowszej wersji." },
+        ["upd_check_fail"] = new[] { "Update-Prüfung fehlgeschlagen.", "Update check failed.", "Error al comprobar actualizaciones.", "Échec de la vérification.", "Falha ao verificar atualizações.", "Güncelleme kontrolü başarısız.", "Updatecontrole mislukt.", "Sprawdzanie aktualizacji nie powiodło się." },
+        ["upd_avail_status"] = new[] { "Update verfügbar: {0}", "Update available: {0}", "Actualización disponible: {0}", "Mise à jour disponible : {0}", "Atualização disponível: {0}", "Güncelleme mevcut: {0}", "Update beschikbaar: {0}", "Dostępna aktualizacja: {0}" },
+        ["upd_ok_status"] = new[] { "Aktuell ({0}).", "Up to date ({0}).", "Actualizado ({0}).", "À jour ({0}).", "Atualizado ({0}).", "Güncel ({0}).", "Up-to-date ({0}).", "Aktualna ({0})." },
+        ["upd_dl_start"] = new[] { "Lade update.sb ({0}) herunter...", "Downloading update.sb ({0})...", "Descargando update.sb ({0})...", "Téléchargement de update.sb ({0})...", "Baixando update.sb ({0})...", "update.sb ({0}) indiriliyor...", "update.sb ({0}) downloaden...", "Pobieranie update.sb ({0})..." },
+        ["upd_dl_ready_title"] = new[] { "Update bereit", "Update Ready", "Actualización lista", "Mise à jour prête", "Atualização pronta", "Güncelleme Hazır", "Update gereed", "Aktualizacja gotowa" },
+        ["upd_dl_ready_msg"] = new[] { "Update {0} gespeichert ({1}) & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.", "Update {0} saved ({1}) & copied to clipboard!\n\nIn Streamer.bot: Import → Ctrl+V → Overwrite Existing → Import.\n\nAll settings have been saved and this window will now close automatically so the Streamer.bot import does not hang.", "¡Actualización {0} guardada ({1}) y copiada al portapapeles!\n\nEn Streamer.bot: Import → Ctrl+V → Overwrite Existing → Import.\n\nLos ajustes se guardaron y esta ventana se cerrará automáticamente.", "Mise à jour {0} enregistrée ({1}) et copiée dans le presse-papiers !\n\nDans Streamer.bot : Import → Ctrl+V → Overwrite Existing → Import.\n\nLes paramètres sont enregistrés et cette fenêtre va se fermer automatiquement.", "Atualização {0} salva ({1}) e copiada para a área de transferência!\n\nNo Streamer.bot: Import → Ctrl+V → Overwrite Existing → Import.\n\nTodas as configurações foram salvas e esta janela será fechada automaticamente.", "Güncelleme {0} kaydedildi ({1}) ve panoya kopyalandı!\n\nStreamer.bot'ta: Import → Ctrl+V → Overwrite Existing → Import.\n\nTüm ayarlar kaydedildi ve bu pencere şimdi otomatik olarak kapanacak.", "Update {0} opgeslagen ({1}) & naar klembord gekopieerd!\n\nIn Streamer.bot: Import → Ctrl+V → Overwrite Existing → Import.\n\nAlle instellingen zijn opgeslagen en dit venster sluit nu automatisch.", "Aktualizacja {0} zapisana ({1}) i skopiowana do schowka!\n\nW Streamer.bot: Import → Ctrl+V → Overwrite Existing → Import.\n\nUstawienia zostały zapisane, a okno zamknie się automatycznie." },
+        ["upd_rb_ready_title"] = new[] { "Rollback bereit", "Rollback Ready", "Reversión lista", "Retour arrière prêt", "Reversão pronta", "Geri Dönüş Hazır", "Terugzetten gereed", "Przywracanie gotowe" },
+        ["sys_live_title"] = new[] { "📊 LIVE-STATUS & STEUERUNG", "📊 LIVE STATUS & CONTROLS", "📊 ESTADO EN VIVO Y CONTROL", "📊 STATUT EN DIRECT & CONTRÔLE", "📊 STATUS AO VIVO E CONTROLE", "📊 CANLI DURUM VE KONTROL", "📊 LIVE STATUS & BEDIENING", "📊 STATUS NA ŻYWO I STEROWANIE" },
+        ["sys_lbl_elapsed"] = new[] { "Verstrichen:", "Elapsed:", "Transcurrido:", "Écoulé :", "Decorrido:", "Geçen:", "Verstreken:", "Upłynęło:" },
+        ["sys_lbl_remaining"] = new[] { "Verbleibend:", "Remaining:", "Restante:", "Restant :", "Restante:", "Kalan:", "Resterend:", "Pozostało:" },
+        ["sys_lbl_max"] = new[] { "Gesamtdauer:", "Total Duration:", "Duración total:", "Durée totale :", "Duração total:", "Toplam Süre:", "Totale duur:", "Łączny czas:" },
+        ["sys_btn_pause"] = new[] { "⏸️ Pausieren", "⏸️ Pause", "⏸️ Pausar", "⏸️ Pause", "⏸️ Pausar", "⏸️ Duraklat", "⏸️ Pauzeren", "⏸️ Wstrzymaj" },
+        ["sys_btn_resume"] = new[] { "▶️ Fortsetzen", "▶️ Resume", "▶️ Reanudar", "▶️ Reprendre", "▶️ Retomar", "▶️ Devam Et", "▶️ Hervatten", "▶️ Wznów" },
+        ["sys_btn_reset"] = new[] { "🛑 Subathon zurücksetzen (Stopped)", "🛑 Reset Subathon (Stopped)", "🛑 Reiniciar Subathon (Stopped)", "🛑 Réinitialiser Subathon (Stopped)", "🛑 Redefinir Subathon (Stopped)", "🛑 Subathon'u Sıfırla (Stopped)", "🛑 Subathon resetten (Stopped)", "🛑 Zresetuj Subathon (Stopped)" },
+        ["sys_paused_status"] = new[] { "Subathon pausiert.", "Subathon paused.", "Subathon pausado.", "Subathon mis en pause.", "Subathon pausado.", "Subathon duraklatıldı.", "Subathon gepauzeerd.", "Subathon wstrzymany." },
+        ["sys_resumed_status"] = new[] { "Subathon fortgesetzt.", "Subathon resumed.", "Subathon reanudado.", "Subathon repris.", "Subathon retomado.", "Subathon devam ettirildi.", "Subathon hervat.", "Subathon wznowiony." },
+        ["sys_reset_status"] = new[] { "Subathon zurückgesetzt (Stopped).", "Subathon reset (Stopped).", "Subathon reiniciado (Stopped).", "Subathon réinitialisé (Stopped).", "Subathon redefinido (Stopped).", "Subathon sıfırlandı (Stopped).", "Subathon gereset (Stopped).", "Subathon zresetowany (Stopped)." },
+        ["sys_diag_title"] = new[] { "🛠️ DIAGNOSE, DEBUG & ABLAGE", "🛠️ DIAGNOSTICS, DEBUG & STORAGE", "🛠️ DIAGNÓSTICO, DEBUG Y ALMACENAMIENTO", "🛠️ DIAGNOSTIC, DEBUG & STOCKAGE", "🛠️ DIAGNÓSTICO, DEBUG E ARMAZENAMENTO", "🛠️ TANILAMA, HATA AYIKLAMA VE DEPOLAMA", "🛠️ DIAGNOSE, DEBUG & OPSLAG", "🛠️ DIAGNOSTYKA, DEBUG I PLIKI" },
+        ["sys_debug_chk"] = new[] { "Erweitertes Debug-Logging im Streamer.bot-Log aktivieren", "Enable verbose debug logging in Streamer.bot log", "Activar registro de depuración detallado en Streamer.bot", "Activer les logs de débogage détaillés dans Streamer.bot", "Ativar log de depuração detalhado no Streamer.bot", "Streamer.bot günlüğünde ayrıntılı hata ayıklamayı etkinleştir", "Uitgebreide debug-logging in Streamer.bot-log inschakelen", "Włącz szczegółowe logowanie debugowania w Streamer.bot" },
+        ["sys_btn_plugin_dir"] = new[] { "📂 Plugin-Ordner", "📂 Plugin Folder", "📂 Carpeta Plugin", "📂 Dossier Plugin", "📂 Pasta do Plugin", "📂 Eklenti Klasörü", "📂 Pluginmap", "📂 Folder wtyczki" },
+        ["sys_btn_data_dir"] = new[] { "📁 Data-Ordner", "📁 Data Folder", "📁 Carpeta Data", "📁 Dossier Data", "📁 Pasta Data", "📁 Veri Klasörü", "📁 Datamap", "📁 Folder Data" },
+        ["sys_btn_backups_dir"] = new[] { "🗂️ Backups-Ordner", "🗂️ Backups Folder", "🗂️ Carpeta Backups", "🗂️ Dossier Backups", "🗂️ Pasta Backups", "🗂️ Yedekler Klasörü", "🗂️ Back-upmap", "🗂️ Folder kopii" },
+        ["sys_btn_migrate"] = new[] { "📋 Legacy-Migration", "📋 Legacy Migration", "📋 Migración Legacy", "📋 Migration Legacy", "📋 Migração Legacy", "📋 Eski Veri Aktarımı", "📋 Legacy-migratie", "📋 Migracja Legacy" },
+        ["sys_mig_none"] = new[] { "Keine Legacy-Einstellungen gefunden – settings.json unverändert.", "No legacy settings found — settings.json unchanged.", "No se encontraron ajustes heredados — settings.json sin cambios.", "Aucun ancien paramètre trouvé — settings.json inchangé.", "Nenhuma configuração legada encontrada — settings.json inalterado.", "Eski ayar bulunamadı — settings.json değişmedi.", "Geen legacy-instellingen gevonden — settings.json ongewijzigd.", "Nie znaleziono starszych ustawień — settings.json bez zmian." },
+        ["sys_mig_done"] = new[] { "Legacy-Einstellungen erfolgreich migriert & gespeichert.", "Legacy settings migrated & saved successfully.", "Ajustes heredados migrados y guardados.", "Anciens paramètres migrés et enregistrés.", "Configurações legadas migradas e salvas.", "Eski ayarlar başarıyla aktarıldı ve kaydedildi.", "Legacy-instellingen succesvol gemigreerd en opgeslagen.", "Starsze ustawienia pomyślnie zmigrowane i zapisane." },
+        ["chg_btn_dev"] = new[] { "🧪 Dev-Commits", "🧪 Dev Commits", "🧪 Commits Dev", "🧪 Commits Dev", "🧪 Commits Dev", "🧪 Dev Commitleri", "🧪 Dev-commits", "🧪 Commity Dev" },
+        ["chg_btn_stable"] = new[] { "📦 Releases", "📦 Releases", "📦 Releases", "📦 Releases", "📦 Releases", "📦 Sürümler", "📦 Releases", "📦 Wydania" },
+        ["chg_btn_refresh"] = new[] { "🔄 Aktualisieren", "🔄 Refresh", "🔄 Actualizar", "🔄 Actualiser", "🔄 Atualizar", "🔄 Yenile", "🔄 Vernieuwen", "🔄 Odśwież" },
+        ["chg_init"] = new[] { "Klicke auf 'Aktualisieren' oder öffne diesen Tab zum Laden.", "Click 'Refresh' or open this tab to load.", "Haz clic en 'Actualizar' o abre esta pestaña para cargar.", "Cliquez sur 'Actualiser' ou ouvrez cet onglet pour charger.", "Clique em 'Atualizar' ou abra esta aba para carregar.", "Yüklemek için 'Yenile'ye tıklayın veya bu sekmeyi açın.", "Klik op 'Vernieuwen' of open dit tabblad om te laden.", "Kliknij 'Odśwież' lub otwórz tę kartę, aby załadować." },
+        ["chg_loading"] = new[] { "Lade Changelog von GitHub...", "Loading changelog from GitHub...", "Cargando historial desde GitHub...", "Chargement du changelog depuis GitHub...", "Carregando changelog do GitHub...", "GitHub değişiklik günlüğü yükleniyor...", "Changelog laden van GitHub...", "Ładowanie historii zmian z GitHub..." },
+        ["chg_empty"] = new[] { "Keine Einträge gefunden.", "No entries found.", "No se encontraron entradas.", "Aucune entrée trouvée.", "Nenhuma entrada encontrada.", "Kayıt bulunamadı.", "Geen items gevonden.", "Brak wpisów." },
+        ["chg_loaded"] = new[] { "{0} Einträge geladen.", "{0} entries loaded.", "{0} entradas cargadas.", "{0} entrées chargées.", "{0} entradas carregadas.", "{0} kayıt yüklendi.", "{0} items geladen.", "Załadowano {0} wpisów." },
+        ["status_ready"] = new[] { "Bereit.", "Ready.", "Listo.", "Prêt.", "Pronto.", "Hazır.", "Gereed.", "Gotowe." },
+        ["status_saved"] = new[] { "Gespeichert • {0}", "Saved • {0}", "Guardado • {0}", "Enregistré • {0}", "Salvo • {0}", "Kaydedildi • {0}", "Opgeslagen • {0}", "Zapisano • {0}" },
+        ["status_save_err"] = new[] { "Fehler beim Speichern der Einstellungen!", "Failed to save settings!", "¡Error al guardar los ajustes!", "Échec de l'enregistrement des paramètres !", "Erro ao salvar configurações!", "Ayarlar kaydedilirken hata!", "Fout bij opslaan van instellingen!", "Błąd zapisu ustawień!" },
+        ["msg_defaults_title"] = new[] { "Standardwerte", "Defaults", "Valores predeterminados", "Valeurs par défaut", "Padrões", "Varsayılanlar", "Standaardwaarden", "Wartości domyślne" },
+        ["msg_defaults_confirm"] = new[] { "Alle Einstellungen auf Standardwerte zurücksetzen? (Ein Backup wird automatisch erstellt.)", "Reset all settings to default values? (A backup will be created automatically.)", "¿Restablecer todos los ajustes a los valores predeterminados? (Se creará una copia de seguridad.)", "Réinitialiser tous les paramètres par défaut ? (Une sauvegarde sera créée.)", "Redefinir todas as configurações para os padrões? (Um backup será criado.)", "Tüm ayarlar varsayılanlara sıfırlansın mı? (Otomatik yedek oluşturulur.)", "Alle instellingen terugzetten naar standaardwaarden? (Back-up wordt automatisch gemaakt.)", "Zresetować wszystkie ustawienia do domyślnych? (Kopia zapasowa zostanie utworzona automatycznie.)" },
+        ["status_defaults_saved"] = new[] { "Standardwerte wiederhergestellt & gespeichert.", "Defaults restored & saved.", "Valores predeterminados restaurados y guardados.", "Valeurs par défaut rétablies et enregistrées.", "Padrões restaurados e salvos.", "Varsayılanlar geri yüklendi ve kaydedildi.", "Standaardwaarden hersteld en opgeslagen.", "Przywrócono i zapisano wartości domyślne." }
+    };
+
+    protected string UiText(string key, string lang)
+    {
+        if (string.IsNullOrEmpty(key)) return "";
+        int idx = GetGuiLangIndex(ResolveGuiLanguage(lang));
+        string[] row;
+        if (GuiTexts.TryGetValue(key, out row) && row != null)
+        {
+            if (idx >= 0 && idx < row.Length && !string.IsNullOrEmpty(row[idx])) return row[idx];
+            if (row.Length > 1 && !string.IsNullOrEmpty(row[1])) return row[1];
+            if (row.Length > 0 && !string.IsNullOrEmpty(row[0])) return row[0];
+        }
+        return key;
+    }
+
+    protected string UiTextFmt(string key, string lang, params object[] args)
+    {
+        string tpl = UiText(key, lang);
+        if (args == null || args.Length == 0) return tpl;
+        try { return string.Format(CultureInfo.InvariantCulture, tpl, args); }
+        catch { return tpl; }
+    }
+
+    private void ApplyGuiLanguageToTree(DependencyObject root, string uiLang)
+    {
+        if (root == null) return;
+        FrameworkElement fe = root as FrameworkElement;
+        if (fe != null && fe.Tag is string tagStr && tagStr.StartsWith("i18n:", StringComparison.Ordinal))
+        {
+            string spec = tagStr.Substring(5);
+            string textKey = spec;
+            string tipKey = null;
+            int sep = spec.IndexOf("|tip:", StringComparison.Ordinal);
+            if (sep >= 0)
+            {
+                textKey = spec.Substring(0, sep);
+                tipKey = spec.Substring(sep + 5);
+            }
+            if (!string.IsNullOrEmpty(textKey))
+            {
+                string localized = UiText(textKey, uiLang);
+                TextBlock tb = fe as TextBlock;
+                if (tb != null) tb.Text = localized;
+                else
+                {
+                    ContentControl cc = fe as ContentControl;
+                    if (cc != null) cc.Content = localized;
+                }
+            }
+            if (!string.IsNullOrEmpty(tipKey))
+                fe.ToolTip = UiText(tipKey, uiLang);
+        }
+
+        foreach (object child in LogicalTreeHelper.GetChildren(root))
+        {
+            DependencyObject dep = child as DependencyObject;
+            if (dep != null)
+                ApplyGuiLanguageToTree(dep, uiLang);
+        }
+    }
+
+    // =========================================================================
     // LANGUAGE SYSTEM (8 Built-in Languages + custom mode, matching sbot_bankheist)
     // =========================================================================
     private string GetLanguage()
@@ -2333,13 +2587,13 @@ public class CPHInline
         if (!string.IsNullOrEmpty(globalLang))
             return NormalizeLanguage(globalLang);
 
-        return "de";
+        return DetectSystemLanguage();
     }
 
     private string NormalizeLanguage(string raw)
     {
         if (string.IsNullOrEmpty(raw))
-            return "de";
+            return DetectSystemLanguage();
 
         string s = raw.Trim().ToLowerInvariant().Replace("_", "-");
         switch (s)
@@ -2394,7 +2648,7 @@ public class CPHInline
             case "pol":
                 return "pl";
             default:
-                return "de";
+                return "en";
         }
     }
 
@@ -2420,7 +2674,7 @@ public class CPHInline
             if (!string.IsNullOrEmpty(savedVal))
                 return savedVal;
 
-            return GetBuiltInMessage(key, "de");
+            return GetBuiltInMessage(key, "en");
         }
 
         return GetBuiltInMessage(key, normalized);
@@ -3951,7 +4205,7 @@ public class CPHInline
       <DockPanel>
         <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
           <TextBlock Text=""⏱️"" FontSize=""18"" VerticalAlignment=""Center"" Margin=""0,0,8,0""/>
-          <TextBlock Text=""Subathon Settings"" FontSize=""15"" FontWeight=""Bold"" Foreground=""#F5F5FF"" VerticalAlignment=""Center""/>
+          <TextBlock Text=""Subathon Settings"" Tag=""i18n:hdr_title"" FontSize=""15"" FontWeight=""Bold"" Foreground=""#F5F5FF"" VerticalAlignment=""Center""/>
           <Border x:Name=""BdHeaderVersion"" Background=""#2E2248"" BorderBrush=""#6B3FA0"" BorderThickness=""1"" CornerRadius=""10"" Padding=""8,2"" Margin=""10,0,0,0"" VerticalAlignment=""Center"">
             <TextBlock x:Name=""LblHeaderVersion"" Text=""v1.1.0-dev"" Foreground=""#C49BFF"" FontWeight=""Bold"" FontSize=""11""/>
           </Border>
@@ -3965,11 +4219,11 @@ public class CPHInline
     <!-- NAV BAR -->
     <Border DockPanel.Dock=""Top"" Background=""{StaticResource BgNav}"" BorderBrush=""#2B2B38"" BorderThickness=""0,0,0,1"" Padding=""12,0"">
       <StackPanel Orientation=""Horizontal"">
-        <Button x:Name=""NavBtn0"" Content=""1. Subathon"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn1"" Content=""2. Sprache &amp; Texte"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn2"" Content=""3. Update &amp; Kanal"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn3"" Content=""4. System &amp; Status"" Style=""{StaticResource NavButton}""/>
-        <Button x:Name=""NavBtn4"" Content=""5. Changelog"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn0"" Content=""1. Subathon"" Tag=""i18n:nav_0"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn1"" Content=""2. Sprache &amp; Texte"" Tag=""i18n:nav_1"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn2"" Content=""3. Update &amp; Kanal"" Tag=""i18n:nav_2"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn3"" Content=""4. System &amp; Status"" Tag=""i18n:nav_3"" Style=""{StaticResource NavButton}""/>
+        <Button x:Name=""NavBtn4"" Content=""5. Changelog"" Tag=""i18n:nav_4"" Style=""{StaticResource NavButton}""/>
       </StackPanel>
     </Border>
 
@@ -3981,9 +4235,9 @@ public class CPHInline
           <TextBlock x:Name=""LblFooterStatus"" Text=""Bereit."" Foreground=""#9A9AB0"" VerticalAlignment=""Center"" FontSize=""12""/>
         </StackPanel>
         <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
-          <Button x:Name=""BtnResetDefaults"" Content=""↺ Standardwerte"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
-          <Button x:Name=""BtnSaveClose"" Content=""💾 Speichern"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
-          <Button x:Name=""BtnCancel"" Content=""Schließen"" Style=""{StaticResource DarkButton}""/>
+          <Button x:Name=""BtnResetDefaults"" Content=""↺ Standardwerte"" Tag=""i18n:btn_defaults"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" MinWidth=""125""/>
+          <Button x:Name=""BtnCancel"" Content=""Schließen"" Tag=""i18n:btn_close"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+          <Button x:Name=""BtnSaveClose"" Content=""💾 Speichern"" Tag=""i18n:btn_save"" Style=""{StaticResource PrimaryButton}"" MinWidth=""125""/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -4000,8 +4254,8 @@ public class CPHInline
 
         <Border Grid.Row=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,8"">
           <StackPanel Orientation=""Horizontal"">
-            <Button x:Name=""Tab1SubBtn0"" Content=""⚙️ Allgemein"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" Padding=""14,6""/>
-            <Button x:Name=""Tab1SubBtn1"" Content=""🔧 Erweitert (Variablen)"" Style=""{StaticResource DarkButton}"" Padding=""14,6""/>
+            <Button x:Name=""Tab1SubBtn0"" Content=""⚙️ Allgemein"" Tag=""i18n:subtab_general"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0"" Padding=""14,6""/>
+            <Button x:Name=""Tab1SubBtn1"" Content=""🔧 Erweitert (Variablen)"" Tag=""i18n:subtab_vars"" Style=""{StaticResource DarkButton}"" Padding=""14,6""/>
           </StackPanel>
         </Border>
 
@@ -4015,41 +4269,41 @@ public class CPHInline
 
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
           <StackPanel>
-            <TextBlock Text=""🎁 ZEIT-ADDITIONEN PRO EVENT"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock Text=""🎁 ZEIT-ADDITIONEN PRO EVENT"" Tag=""i18n:t1_events_title"" Style=""{StaticResource CardTitleStyle}""/>
             <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
             <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text=""Tier 1 Sub""/><TextBlock Text=""Zeit-Addition (z. B. 5m, 300s)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <StackPanel><TextBlock Text=""Tier 1 Sub"" Tag=""i18n:t1_sub1""/><TextBlock Text=""Zeit-Addition (z. B. 5m, 300s)"" Tag=""i18n:t1_sub1_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
               <TextBox x:Name=""TxtAddSubT1"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
             </Grid>
 
             <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text=""Tier 2 Sub""/><TextBlock Text=""Zeit-Addition (z. B. 10m)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <StackPanel><TextBlock Text=""Tier 2 Sub"" Tag=""i18n:t1_sub2""/><TextBlock Text=""Zeit-Addition (z. B. 10m)"" Tag=""i18n:t1_sub2_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
               <TextBox x:Name=""TxtAddSubT2"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
             </Grid>
 
             <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text=""Tier 3 Sub""/><TextBlock Text=""Zeit-Addition (z. B. 20m)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <StackPanel><TextBlock Text=""Tier 3 Sub"" Tag=""i18n:t1_sub3""/><TextBlock Text=""Zeit-Addition (z. B. 20m)"" Tag=""i18n:t1_sub3_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
               <TextBox x:Name=""TxtAddSubT3"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
             </Grid>
 
             <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text=""Gift Sub (pro Sub)""/><TextBlock Text=""Zeit-Addition pro verschenktem Sub"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <StackPanel><TextBlock Text=""Gift Sub (pro Sub)"" Tag=""i18n:t1_gift""/><TextBlock Text=""Zeit-Addition pro verschenktem Sub"" Tag=""i18n:t1_gift_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
               <TextBox x:Name=""TxtAddGiftSub"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
             </Grid>
 
             <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text=""Bits (pro 100 Bits)""/><TextBlock Text=""Zeit-Addition pro 100 Bits"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <StackPanel><TextBlock Text=""Bits (pro 100 Bits)"" Tag=""i18n:t1_bits""/><TextBlock Text=""Zeit-Addition pro 100 Bits"" Tag=""i18n:t1_bits_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
               <TextBox x:Name=""TxtAddBits"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
             </Grid>
 
             <Grid Margin=""0,0,0,10""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text=""Donation (pro 1 €)""/><TextBlock Text=""Zeit-Addition pro 1 € Spende"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <StackPanel><TextBlock Text=""Donation (pro 1 €)"" Tag=""i18n:t1_don""/><TextBlock Text=""Zeit-Addition pro 1 € Spende"" Tag=""i18n:t1_don_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
               <TextBox x:Name=""TxtAddDonation"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
             </Grid>
 
             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""120""/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text=""Follow""/><TextBlock Text=""0s = deaktiviert"" Style=""{StaticResource HintStyle}""/></StackPanel>
+              <StackPanel><TextBlock Text=""Follow"" Tag=""i18n:t1_follow""/><TextBlock Text=""0s = deaktiviert"" Tag=""i18n:t1_follow_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
               <TextBox x:Name=""TxtAddFollow"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
             </Grid>
           </StackPanel>
@@ -4058,26 +4312,26 @@ public class CPHInline
         <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
           <DockPanel LastChildFill=""False"">
             <StackPanel DockPanel.Dock=""Top"">
-              <TextBlock Text=""⏳ LIMITS &amp; VERHALTEN"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock Text=""⏳ LIMITS &amp; VERHALTEN"" Tag=""i18n:t1_limits_title"" Style=""{StaticResource CardTitleStyle}""/>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
               <Grid Margin=""0,0,0,12""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""130""/></Grid.ColumnDefinitions>
-                <StackPanel><TextBlock Text=""Standard-Startdauer""/><TextBlock Text=""z. B. 2h, 1d 12h, 90m"" Style=""{StaticResource HintStyle}""/></StackPanel>
+                <StackPanel><TextBlock Text=""Standard-Startdauer"" Tag=""i18n:t1_start_lbl""/><TextBlock Text=""z. B. 2h, 1d 12h, 90m"" Tag=""i18n:t1_start_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
                 <TextBox x:Name=""TxtDefaultStart"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
               </Grid>
 
               <Grid Margin=""0,0,0,12""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""130""/></Grid.ColumnDefinitions>
-                <StackPanel><TextBlock Text=""Maximale Gesamtdauer (Cap)""/><TextBlock Text=""Leer = unbegrenzt (z. B. 24h, 7d)"" Style=""{StaticResource HintStyle}""/></StackPanel>
+                <StackPanel><TextBlock Text=""Maximale Gesamtdauer (Cap)"" Tag=""i18n:t1_cap_lbl""/><TextBlock Text=""Leer = unbegrenzt (z. B. 24h, 7d)"" Tag=""i18n:t1_cap_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
                 <TextBox x:Name=""TxtMaxCap"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" TextAlignment=""Right""/>
               </Grid>
 
               <Grid Margin=""0,0,0,14""><Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""220""/></Grid.ColumnDefinitions>
-                <StackPanel><TextBlock Text=""Streamer.bot Timer-ID""/><TextBlock Text=""GUID des 1-Sekunden-Core-Timers"" Style=""{StaticResource HintStyle}""/></StackPanel>
+                <StackPanel><TextBlock Text=""Streamer.bot Timer-ID"" Tag=""i18n:t1_timer_lbl""/><TextBlock Text=""GUID des 1-Sekunden-Core-Timers"" Tag=""i18n:t1_timer_hint"" Style=""{StaticResource HintStyle}""/></StackPanel>
                 <TextBox x:Name=""TxtTimerId"" Grid.Column=""1"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" FontSize=""11.5""/>
               </Grid>
 
-              <CheckBox x:Name=""ChkReviveOnAdd"" Content=""Beendeten Subathon bei Zeit-Addition wiederbeleben"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
-              <CheckBox x:Name=""ChkAutoPauseEnd"" Content=""Bei Ablauf automatisch pausieren statt beenden"" Style=""{StaticResource DarkCheckBox}""/>
+              <CheckBox x:Name=""ChkReviveOnAdd"" Content=""Beendeten Subathon bei Zeit-Addition wiederbeleben"" Tag=""i18n:t1_chk_revive"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
+              <CheckBox x:Name=""ChkAutoPauseEnd"" Content=""Bei Ablauf automatisch pausieren statt beenden"" Tag=""i18n:t1_chk_autopause"" Style=""{StaticResource DarkCheckBox}""/>
             </StackPanel>
 
             <Border DockPanel.Dock=""Bottom"" Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
@@ -4104,8 +4358,8 @@ public class CPHInline
                 <ColumnDefinition Width=""Auto""/>
               </Grid.ColumnDefinitions>
               <ComboBox x:Name=""CmbVarCat"" Grid.Column=""0"" Style=""{StaticResource DarkComboBox}""/>
-              <TextBox x:Name=""TxtVarSearch"" Grid.Column=""2"" Style=""{StaticResource DarkTextBox}"" ToolTip=""Nach Variablenname oder Beschreibung filtern""/>
-              <Button x:Name=""BtnVarReload"" Grid.Column=""4"" Content=""🔄 Live laden"" Style=""{StaticResource PrimaryButton}"" Padding=""12,5""/>
+              <TextBox x:Name=""TxtVarSearch"" Grid.Column=""2"" Style=""{StaticResource DarkTextBox}"" Tag=""i18n:|tip:var_search_tip"" ToolTip=""Nach Variablenname oder Beschreibung filtern""/>
+              <Button x:Name=""BtnVarReload"" Grid.Column=""4"" Content=""🔄 Live laden"" Tag=""i18n:var_btn_reload"" Style=""{StaticResource PrimaryButton}"" Padding=""12,5""/>
             </Grid>
           </Border>
 
@@ -4118,7 +4372,7 @@ public class CPHInline
 
             <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
               <DockPanel LastChildFill=""True"">
-                <TextBlock DockPanel.Dock=""Top"" Text=""📋 STREAMER.BOT GLOBAL VARIABLES (LIVE)"" Style=""{StaticResource CardTitleStyle}""/>
+                <TextBlock DockPanel.Dock=""Top"" Text=""📋 STREAMER.BOT GLOBAL VARIABLES (LIVE)"" Tag=""i18n:var_list_title"" Style=""{StaticResource CardTitleStyle}""/>
                 <ListBox x:Name=""ListPluginVars"" Background=""#16161D"" BorderBrush=""#323242"" Foreground=""#ECECF4"" FontFamily=""Consolas"" FontSize=""12""/>
               </DockPanel>
             </Border>
@@ -4126,15 +4380,15 @@ public class CPHInline
             <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"" Padding=""12,10"">
               <DockPanel LastChildFill=""False"">
                 <StackPanel DockPanel.Dock=""Top"">
-                  <TextBlock Text=""✏️ WERT KORRIGIEREN / LIVE SETZEN"" Style=""{StaticResource CardTitleStyle}""/>
+                  <TextBlock Text=""✏️ WERT KORRIGIEREN / LIVE SETZEN"" Tag=""i18n:var_edit_title"" Style=""{StaticResource CardTitleStyle}""/>
                   <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,10""/>
 
                   <TextBlock x:Name=""TxtVarSelKey"" Text=""—"" FontFamily=""Consolas"" FontSize=""13.5"" FontWeight=""Bold"" Foreground=""#C49BFF""/>
-                  <TextBlock x:Name=""TxtVarSelDesc"" Text=""Wähle links eine Variable aus."" Style=""{StaticResource HintStyle}"" Margin=""0,2,0,10""/>
+                  <TextBlock x:Name=""TxtVarSelDesc"" Text=""Wähle links eine Variable aus."" Tag=""i18n:var_select_hint"" Style=""{StaticResource HintStyle}"" Margin=""0,2,0,10""/>
 
                   <!-- INT / LONG EDITOR -->
                   <StackPanel x:Name=""PnlVarEditInt"" Visibility=""Collapsed"" Margin=""0,0,0,10"">
-                    <TextBlock Text=""Ganzzahl-Wert:"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,4""/>
+                    <TextBlock Text=""Ganzzahl-Wert:"" Tag=""i18n:var_int_lbl"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,4""/>
                     <TextBox x:Name=""TxtVarIntVal"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" FontSize=""13""/>
                     <WrapPanel Margin=""0,6,0,0"">
                       <Button x:Name=""BtnVarMinus10"" Content=""-10"" Style=""{StaticResource DarkButton}"" Padding=""8,3"" Margin=""0,0,5,0""/>
@@ -4147,7 +4401,7 @@ public class CPHInline
 
                   <!-- BOOL EDITOR -->
                   <StackPanel x:Name=""PnlVarEditBool"" Visibility=""Collapsed"" Margin=""0,0,0,10"">
-                    <TextBlock Text=""Status (Boolean):"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
+                    <TextBlock Text=""Status (Boolean):"" Tag=""i18n:var_bool_lbl"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
                       <Button x:Name=""BtnVarBoolTrue"" Grid.Column=""0"" Content=""🟢 true"" Style=""{StaticResource GreenButton}"" Padding=""8,6""/>
@@ -4157,22 +4411,22 @@ public class CPHInline
 
                   <!-- STRING EDITOR -->
                   <StackPanel x:Name=""PnlVarEditStr"" Visibility=""Visible"" Margin=""0,0,0,10"">
-                    <TextBlock Text=""Text-Wert:"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,4""/>
+                    <TextBlock Text=""Text-Wert:"" Tag=""i18n:var_str_lbl"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,4""/>
                     <TextBox x:Name=""TxtVarStrVal"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" AcceptsReturn=""True"" TextWrapping=""Wrap"" Height=""66"" VerticalContentAlignment=""Top""/>
                   </StackPanel>
 
                   <Grid Margin=""0,2,0,0"">
                     <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""6""/><ColumnDefinition Width=""Auto""/><ColumnDefinition Width=""6""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
-                    <Button x:Name=""BtnVarApply"" Grid.Column=""0"" Content=""✅ Live setzen"" Style=""{StaticResource GreenButton}"" Padding=""10,6""/>
-                    <Button x:Name=""BtnVarReset"" Grid.Column=""2"" Content=""↺ Standard"" Style=""{StaticResource DarkButton}"" Padding=""10,6""/>
-                    <Button x:Name=""BtnVarUnset"" Grid.Column=""4"" Content=""🗑️"" Style=""{StaticResource DangerButton}"" Padding=""10,6"" ToolTip=""Variable in Streamer.bot löschen (Unset)""/>
+                    <Button x:Name=""BtnVarApply"" Grid.Column=""0"" Content=""✅ Live setzen"" Tag=""i18n:var_btn_apply"" Style=""{StaticResource GreenButton}"" Padding=""10,6""/>
+                    <Button x:Name=""BtnVarReset"" Grid.Column=""2"" Content=""↺ Standard"" Tag=""i18n:var_btn_reset"" Style=""{StaticResource DarkButton}"" Padding=""10,6""/>
+                    <Button x:Name=""BtnVarUnset"" Grid.Column=""4"" Content=""🗑️"" Tag=""i18n:|tip:var_unset_tip"" Style=""{StaticResource DangerButton}"" Padding=""10,6"" ToolTip=""Variable in Streamer.bot löschen (Unset)""/>
                   </Grid>
                 </StackPanel>
 
                 <!-- FREIE VARIABLE -->
                 <Border DockPanel.Dock=""Bottom"" Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""10,8"">
                   <StackPanel>
-                    <TextBlock Text=""➕ Freie Global-Variable setzen"" FontWeight=""Bold"" FontSize=""11.5"" Foreground=""#C4C4DC"" Margin=""0,0,0,6""/>
+                    <TextBlock Text=""➕ Freie Global-Variable setzen"" Tag=""i18n:var_custom_title"" FontWeight=""Bold"" FontSize=""11.5"" Foreground=""#C4C4DC"" Margin=""0,0,0,6""/>
                     <Grid Margin=""0,0,0,6"">
                       <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""6""/><ColumnDefinition Width=""82""/></Grid.ColumnDefinitions>
                       <TextBox x:Name=""TxtCustomVarKey"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas"" ToolTip=""Variablenname (z. B. sbot_subathon_custom)""/>
@@ -4181,7 +4435,7 @@ public class CPHInline
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""6""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
                       <TextBox x:Name=""TxtCustomVarVal"" Grid.Column=""0"" Style=""{StaticResource DarkTextBox}"" FontFamily=""Consolas""/>
-                      <Button x:Name=""BtnCustomVarApply"" Grid.Column=""2"" Content=""Setzen"" Style=""{StaticResource PrimaryButton}"" Padding=""10,4""/>
+                      <Button x:Name=""BtnCustomVarApply"" Grid.Column=""2"" Content=""Setzen"" Tag=""i18n:var_custom_apply"" Style=""{StaticResource PrimaryButton}"" Padding=""10,4""/>
                     </Grid>
                   </StackPanel>
                 </Border>
@@ -4196,12 +4450,12 @@ public class CPHInline
         <Border DockPanel.Dock=""Top"" Style=""{StaticResource CardStyle}"" Padding=""14,10"" Margin=""0,0,0,14"">
           <DockPanel>
             <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
-              <TextBlock Text=""Sprache (subathonLanguage):"" FontWeight=""SemiBold"" VerticalAlignment=""Center"" Margin=""0,0,12,0""/>
+              <TextBlock Text=""Sprache (subathonLanguage):"" Tag=""i18n:lang_lbl"" FontWeight=""SemiBold"" VerticalAlignment=""Center"" Margin=""0,0,12,0""/>
               <ComboBox x:Name=""CmbLang"" Style=""{StaticResource DarkComboBox}"" Width=""200"" Height=""32""/>
             </StackPanel>
             <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
-              <Button x:Name=""BtnLoadTemplate"" Content=""📋 Vorlage übernehmen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
-              <Button x:Name=""BtnResetTexts"" Content=""↺ Custom-Texte leeren"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnLoadTemplate"" Content=""📋 Vorlage übernehmen"" Tag=""i18n:lang_btn_tpl"" Style=""{StaticResource DarkButton}"" Margin=""0,0,8,0""/>
+              <Button x:Name=""BtnResetTexts"" Content=""↺ Custom-Texte leeren"" Tag=""i18n:lang_btn_reset"" Style=""{StaticResource DarkButton}""/>
             </StackPanel>
           </DockPanel>
         </Border>
@@ -4215,16 +4469,16 @@ public class CPHInline
 
           <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
             <DockPanel>
-              <TextBlock DockPanel.Dock=""Top"" Text=""📂 NACHRICHTEN-KEYS (30 TEXTE)"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock DockPanel.Dock=""Top"" Text=""📂 NACHRICHTEN-KEYS (30 TEXTE)"" Tag=""i18n:lang_keys_title"" Style=""{StaticResource CardTitleStyle}""/>
               <ListBox x:Name=""ListMsgs"" Background=""#17171E"" Foreground=""#E8E8F4"" BorderBrush=""#3A3A4C"" BorderThickness=""1"" Padding=""4""/>
             </DockPanel>
           </Border>
 
           <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
             <DockPanel LastChildFill=""False"">
-              <TextBlock x:Name=""LblEditKey"" DockPanel.Dock=""Top"" Text=""✏️ EDITOR"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock x:Name=""LblEditKey"" DockPanel.Dock=""Top"" Text=""✏️ EDITOR"" Tag=""i18n:lang_editor_title"" Style=""{StaticResource CardTitleStyle}""/>
               <TextBox x:Name=""TxtMsgEditor"" DockPanel.Dock=""Top"" Style=""{StaticResource DarkTextBox}"" Height=""110"" TextWrapping=""Wrap"" AcceptsReturn=""True"" VerticalContentAlignment=""Top"" VerticalScrollBarVisibility=""Auto"" Margin=""0,0,0,10""/>
-              <TextBlock DockPanel.Dock=""Top"" Text=""Klickbare Platzhalter (fügt an Cursor-Position ein):"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
+              <TextBlock DockPanel.Dock=""Top"" Text=""Klickbare Platzhalter (fügt an Cursor-Position ein):"" Tag=""i18n:lang_placeholders_hint"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
               <WrapPanel x:Name=""WrapChips"" DockPanel.Dock=""Top"" Margin=""0,0,0,10""/>
               <Border DockPanel.Dock=""Bottom"" Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"">
                 <TextBlock x:Name=""TxtMsgPreview"" Foreground=""#C4C4DC"" FontSize=""12.5"" TextWrapping=""Wrap"" LineHeight=""19""/>
@@ -4244,34 +4498,34 @@ public class CPHInline
 
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
           <StackPanel>
-            <TextBlock Text=""📡 UPDATE-KANAL &amp; AUTOMATIK"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock Text=""📡 UPDATE-KANAL &amp; AUTOMATIK"" Tag=""i18n:upd_chan_title"" Style=""{StaticResource CardTitleStyle}""/>
             <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
             <Border x:Name=""BdChanStable"" Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,10"">
               <StackPanel>
-                <RadioButton x:Name=""RbChanStable"" GroupName=""UpdChan"" Content=""📦 Stable (GitHub-Releases)"" Style=""{StaticResource DarkRadio}""/>
-                <TextBlock Text=""Stabile Releases von main."" Style=""{StaticResource HintStyle}"" Margin=""24,4,0,0""/>
+                <RadioButton x:Name=""RbChanStable"" GroupName=""UpdChan"" Content=""📦 Stable (GitHub-Releases)"" Tag=""i18n:upd_stable_radio"" Style=""{StaticResource DarkRadio}""/>
+                <TextBlock Text=""Stabile Releases von main."" Tag=""i18n:upd_stable_hint"" Style=""{StaticResource HintStyle}"" Margin=""24,4,0,0""/>
               </StackPanel>
             </Border>
 
             <Border x:Name=""BdChanDev"" Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,16"">
               <StackPanel>
-                <RadioButton x:Name=""RbChanDev"" GroupName=""UpdChan"" Content=""🧪 Dev / Beta (dev-Branch)"" Style=""{StaticResource DarkRadio}""/>
-                <TextBlock Text=""Neueste Builds direkt vom dev-Branch."" Style=""{StaticResource HintStyle}"" Margin=""24,4,0,0""/>
+                <RadioButton x:Name=""RbChanDev"" GroupName=""UpdChan"" Content=""🧪 Dev / Beta (dev-Branch)"" Tag=""i18n:upd_dev_radio"" Style=""{StaticResource DarkRadio}""/>
+                <TextBlock Text=""Neueste Builds direkt vom dev-Branch."" Tag=""i18n:upd_dev_hint"" Style=""{StaticResource HintStyle}"" Margin=""24,4,0,0""/>
               </StackPanel>
             </Border>
 
-            <CheckBox x:Name=""ChkUpdAuto"" Content=""Automatisch auf Updates prüfen (alle 24h)"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
-            <CheckBox x:Name=""ChkUpdNotify"" Content=""Bei neuem Update im Twitch-Chat benachrichtigen"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
+            <CheckBox x:Name=""ChkUpdAuto"" Content=""Automatisch auf Updates prüfen (alle 24h)"" Tag=""i18n:upd_auto_chk"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,10""/>
+            <CheckBox x:Name=""ChkUpdNotify"" Content=""Bei neuem Update im Twitch-Chat benachrichtigen"" Tag=""i18n:upd_notify_chk"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
 
             <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
-            <TextBlock Text=""🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)"" Style=""{StaticResource CardTitleStyle}""/>
+            <TextBlock Text=""🔑 GITHUB-TOKEN (OPTIONAL, DPAPI-VERSCHLÜSSELT)"" Tag=""i18n:upd_tok_title"" Style=""{StaticResource CardTitleStyle}""/>
             <TextBlock x:Name=""TxtTokenStatus"" Text=""Status: wird geprüft..."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,6""/>
             <PasswordBox x:Name=""PwdGitHubToken"" Background=""#17171E"" Foreground=""#F0F0F8"" BorderBrush=""#3A3A4C"" BorderThickness=""1"" Padding=""8,5"" CaretBrush=""#F0F0F8"" Margin=""0,0,0,8""/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""Auto""/></Grid.ColumnDefinitions>
-              <Button x:Name=""BtnSaveToken"" Grid.Column=""0"" Content=""🔒 Token verschlüsselt speichern"" Style=""{StaticResource DarkButton}""/>
-              <Button x:Name=""BtnClearToken"" Grid.Column=""2"" Content=""🗑️ Entfernen"" Style=""{StaticResource DangerButton}""/>
+              <Button x:Name=""BtnSaveToken"" Grid.Column=""0"" Content=""🔒 Token verschlüsselt speichern"" Tag=""i18n:upd_tok_save"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnClearToken"" Grid.Column=""2"" Content=""🗑️ Entfernen"" Tag=""i18n:upd_tok_clear"" Style=""{StaticResource DangerButton}""/>
             </Grid>
           </StackPanel>
         </Border>
@@ -4279,22 +4533,22 @@ public class CPHInline
         <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
           <DockPanel LastChildFill=""False"">
             <StackPanel DockPanel.Dock=""Top"">
-              <TextBlock Text=""🚀 UPDATE-STEUERUNG"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock Text=""🚀 UPDATE-STEUERUNG"" Tag=""i18n:upd_ctrl_title"" Style=""{StaticResource CardTitleStyle}""/>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
               <Border x:Name=""BdUpdBanner"" Background=""#2E2414"" BorderBrush=""#F59E0B"" BorderThickness=""1.5"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
                 <StackPanel>
-                  <TextBlock Text=""Installierte Version:"" Foreground=""#9A9AB0"" FontSize=""11""/>
+                  <TextBlock Text=""Installierte Version:"" Tag=""i18n:upd_installed_lbl"" Foreground=""#9A9AB0"" FontSize=""11""/>
                   <TextBlock x:Name=""LblUpdInstalled"" Text=""v1.1.0-dev (DEV)"" Foreground=""#FCD34D"" FontWeight=""Bold"" FontSize=""15"" Margin=""0,2,0,2""/>
                   <TextBlock x:Name=""TxtUpdBannerRemote"" Text=""Remote-Version: wird geprüft..."" Foreground=""#FCD34D"" FontSize=""12"" Margin=""0,0,0,2""/>
                   <TextBlock x:Name=""LblUpdStatus"" Text=""Automatischer Abgleich mit GitHub läuft..."" Foreground=""#FDE68A"" FontSize=""12"" TextWrapping=""Wrap""/>
                 </StackPanel>
               </Border>
 
-              <Button x:Name=""BtnUpdCheck"" Content=""🔍 Jetzt auf Updates prüfen"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,8""/>
-              <Button x:Name=""BtnUpdDownload"" Content=""⬇️ Update herunterladen (update.sb)"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,0,8""/>
-              <Button x:Name=""BtnUpdRollback"" Content=""⏪ Rollback auf letztes Stable-Release"" Style=""{StaticResource AmberButton}"" Margin=""0,0,0,8""/>
-              <Button x:Name=""BtnUpdOpenDir"" Content=""📂 Update-Ordner öffnen"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnUpdCheck"" Content=""🔍 Jetzt auf Updates prüfen"" Tag=""i18n:upd_btn_check"" Style=""{StaticResource DarkButton}"" Margin=""0,0,0,8""/>
+              <Button x:Name=""BtnUpdDownload"" Content=""⬇️ Update herunterladen (update.sb)"" Tag=""i18n:upd_btn_dl"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,0,8""/>
+              <Button x:Name=""BtnUpdRollback"" Content=""⏪ Rollback auf letztes Stable-Release"" Tag=""i18n:upd_btn_rb"" Style=""{StaticResource AmberButton}"" Margin=""0,0,0,8""/>
+              <Button x:Name=""BtnUpdOpenDir"" Content=""📂 Update-Ordner öffnen"" Tag=""i18n:upd_btn_open"" Style=""{StaticResource DarkButton}""/>
             </StackPanel>
 
             <TextBlock DockPanel.Dock=""Bottom"" Text=""Ablage: plugins\sbot_subathon\updates\&lt;ver|dev-sha&gt;\update.sb"" Style=""{StaticResource HintStyle}""/>
@@ -4313,7 +4567,7 @@ public class CPHInline
         <Border Grid.Column=""0"" Style=""{StaticResource CardStyle}"">
           <StackPanel>
             <DockPanel Margin=""0,0,0,8"">
-              <TextBlock Text=""📊 LIVE-STATUS &amp; STEUERUNG"" Style=""{StaticResource CardTitleStyle}"" Margin=""0""/>
+              <TextBlock Text=""📊 LIVE-STATUS &amp; STEUERUNG"" Tag=""i18n:sys_live_title"" Style=""{StaticResource CardTitleStyle}"" Margin=""0""/>
               <Border x:Name=""BdLiveState"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" Background=""#252532"" BorderBrush=""#4A4A5E"" BorderThickness=""1"" CornerRadius=""10"" Padding=""10,2"">
                 <TextBlock x:Name=""LblLiveState"" Text=""Stopped"" Foreground=""#C4C4DC"" FontWeight=""Bold"" FontSize=""11.5""/>
               </Border>
@@ -4322,44 +4576,44 @@ public class CPHInline
 
             <Border Background=""#17171E"" BorderBrush=""#323242"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
               <StackPanel>
-                <DockPanel Margin=""0,0,0,6""><TextBlock Text=""Verstrichen:"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveElapsed"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Text=""0 Tage 00:00:00""/></DockPanel>
-                <DockPanel Margin=""0,0,0,6""><TextBlock Text=""Verbleibend:"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveRemaining"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Foreground=""#4ADE80"" Text=""0 Tage 00:00:00""/></DockPanel>
-                <DockPanel><TextBlock Text=""Gesamtdauer:"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveMax"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Text=""0 Tage 00:00:00""/></DockPanel>
+                <DockPanel Margin=""0,0,0,6""><TextBlock Text=""Verstrichen:"" Tag=""i18n:sys_lbl_elapsed"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveElapsed"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Text=""0 Tage 00:00:00""/></DockPanel>
+                <DockPanel Margin=""0,0,0,6""><TextBlock Text=""Verbleibend:"" Tag=""i18n:sys_lbl_remaining"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveRemaining"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Foreground=""#4ADE80"" Text=""0 Tage 00:00:00""/></DockPanel>
+                <DockPanel><TextBlock Text=""Gesamtdauer:"" Tag=""i18n:sys_lbl_max"" Foreground=""#9A9AB0""/><TextBlock x:Name=""LblLiveMax"" DockPanel.Dock=""Right"" HorizontalAlignment=""Right"" FontFamily=""Consolas"" FontWeight=""Bold"" Text=""0 Tage 00:00:00""/></DockPanel>
               </StackPanel>
             </Border>
 
             <Grid Margin=""0,0,0,8"">
               <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/><ColumnDefinition Width=""8""/><ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
-              <Button x:Name=""BtnSysPause"" Grid.Column=""0"" Content=""⏸️ Pausieren"" Style=""{StaticResource AmberButton}""/>
-              <Button x:Name=""BtnSysResume"" Grid.Column=""2"" Content=""▶️ Fortsetzen"" Style=""{StaticResource GreenButton}""/>
+              <Button x:Name=""BtnSysPause"" Grid.Column=""0"" Content=""⏸️ Pausieren"" Tag=""i18n:sys_btn_pause"" Style=""{StaticResource AmberButton}""/>
+              <Button x:Name=""BtnSysResume"" Grid.Column=""2"" Content=""▶️ Fortsetzen"" Tag=""i18n:sys_btn_resume"" Style=""{StaticResource GreenButton}""/>
             </Grid>
-            <Button x:Name=""BtnSysReset"" Content=""🛑 Subathon zurücksetzen (Stopped)"" Style=""{StaticResource DangerButton}""/>
+            <Button x:Name=""BtnSysReset"" Content=""🛑 Subathon zurücksetzen (Stopped)"" Tag=""i18n:sys_btn_reset"" Style=""{StaticResource DangerButton}""/>
           </StackPanel>
         </Border>
 
         <Border Grid.Column=""2"" Style=""{StaticResource CardStyle}"">
           <DockPanel LastChildFill=""False"">
             <StackPanel DockPanel.Dock=""Top"">
-              <TextBlock Text=""🛠️ DIAGNOSE, DEBUG &amp; ABLAGE"" Style=""{StaticResource CardTitleStyle}""/>
+              <TextBlock Text=""🛠️ DIAGNOSE, DEBUG &amp; ABLAGE"" Tag=""i18n:sys_diag_title"" Style=""{StaticResource CardTitleStyle}""/>
               <Border Height=""1"" Background=""#30303E"" Margin=""0,0,0,12""/>
 
-              <CheckBox x:Name=""ChkDebugLog"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
+              <CheckBox x:Name=""ChkDebugLog"" Content=""Erweitertes Debug-Logging im Streamer.bot-Log aktivieren"" Tag=""i18n:sys_debug_chk"" Style=""{StaticResource DarkCheckBox}"" Margin=""0,0,0,14""/>
 
               <Border Background=""#17171E"" BorderBrush=""#3E3E54"" BorderThickness=""1"" CornerRadius=""6"" Padding=""12,10"" Margin=""0,0,0,14"">
-                <TextBlock Text=""💾 Einheitliche Plugin-Ablagestruktur:&#10;• settings.json: plugins\sbot_subathon\data\settings.json&#10;• Auto-Backups: plugins\sbot_subathon\data\backups\ (letzte 10)&#10;• GitHub Token: plugins\sbot_subathon\data\github_token.txt&#10;• Updates: plugins\sbot_subathon\updates\&lt;ver|dev-sha&gt;\"" Style=""{StaticResource HintStyle}"" LineHeight=""18""/>
+                <TextBlock Text=""💾 plugins\sbot_subathon\&#10;• data\settings.json&#10;• data\backups\ (last 10)&#10;• data\github_token.txt&#10;• updates\&lt;ver|dev-sha&gt;\"" Style=""{StaticResource HintStyle}"" LineHeight=""18""/>
               </Border>
             </StackPanel>
 
             <StackPanel DockPanel.Dock=""Bottom"">
               <Grid Margin=""0,0,0,8"">
                 <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
-                <Button x:Name=""BtnOpenPluginDir"" Grid.Column=""0"" Content=""📂 Plugin-Ordner"" Style=""{StaticResource DarkButton}""/>
-                <Button x:Name=""BtnOpenDataDir"" Grid.Column=""2"" Content=""📁 Data-Ordner"" Style=""{StaticResource DarkButton}""/>
+                <Button x:Name=""BtnOpenPluginDir"" Grid.Column=""0"" Content=""📂 Plugin-Ordner"" Tag=""i18n:sys_btn_plugin_dir"" Style=""{StaticResource DarkButton}""/>
+                <Button x:Name=""BtnOpenDataDir"" Grid.Column=""2"" Content=""📁 Data-Ordner"" Tag=""i18n:sys_btn_data_dir"" Style=""{StaticResource DarkButton}""/>
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width=""*""/> <ColumnDefinition Width=""10""/> <ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
-                <Button x:Name=""BtnOpenBackupsDir"" Grid.Column=""0"" Content=""🗂️ Backups-Ordner"" Style=""{StaticResource DarkButton}""/>
-                <Button x:Name=""BtnMigrateLegacy"" Grid.Column=""2"" Content=""📋 Legacy-Migration"" Style=""{StaticResource AmberButton}""/>
+                <Button x:Name=""BtnOpenBackupsDir"" Grid.Column=""0"" Content=""🗂️ Backups-Ordner"" Tag=""i18n:sys_btn_backups_dir"" Style=""{StaticResource DarkButton}""/>
+                <Button x:Name=""BtnMigrateLegacy"" Grid.Column=""2"" Content=""📋 Legacy-Migration"" Tag=""i18n:sys_btn_migrate"" Style=""{StaticResource AmberButton}""/>
               </Grid>
             </StackPanel>
           </DockPanel>
@@ -4371,18 +4625,18 @@ public class CPHInline
         <Border DockPanel.Dock=""Top"" Style=""{StaticResource CardStyle}"" Padding=""14,10"" Margin=""0,0,0,12"">
           <DockPanel>
             <StackPanel Orientation=""Horizontal"" VerticalAlignment=""Center"">
-              <Button x:Name=""BtnClDev"" Content=""🧪 Dev-Commits"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,0""/>
-              <Button x:Name=""BtnClReleases"" Content=""📦 Releases"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnClDev"" Content=""🧪 Dev-Commits"" Tag=""i18n:chg_btn_dev"" Style=""{StaticResource PrimaryButton}"" Margin=""0,0,8,0""/>
+              <Button x:Name=""BtnClReleases"" Content=""📦 Releases"" Tag=""i18n:chg_btn_stable"" Style=""{StaticResource DarkButton}""/>
             </StackPanel>
             <StackPanel Orientation=""Horizontal"" HorizontalAlignment=""Right"">
-              <Button x:Name=""BtnClRefresh"" Content=""🔄 Aktualisieren"" Style=""{StaticResource DarkButton}""/>
+              <Button x:Name=""BtnClRefresh"" Content=""🔄 Aktualisieren"" Tag=""i18n:chg_btn_refresh"" Style=""{StaticResource DarkButton}""/>
             </StackPanel>
           </DockPanel>
         </Border>
 
         <Border Style=""{StaticResource CardStyle}"">
           <DockPanel>
-            <TextBlock x:Name=""LblClStatus"" DockPanel.Dock=""Top"" Text=""Klicke auf 'Aktualisieren' oder öffne diesen Tab zum Laden."" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
+            <TextBlock x:Name=""LblClStatus"" DockPanel.Dock=""Top"" Text=""Klicke auf 'Aktualisieren' oder öffne diesen Tab zum Laden."" Tag=""i18n:chg_init"" Style=""{StaticResource HintStyle}"" Margin=""0,0,0,10""/>
             <ScrollViewer VerticalScrollBarVisibility=""Auto"">
               <StackPanel x:Name=""SpChangelogList""/>
             </ScrollViewer>
@@ -4404,6 +4658,8 @@ public class CPHInline
         bool isWindowClosed = false;
         SubathonSettings working = NormalizeSettings(JsonConvert.DeserializeObject<SubathonSettings>(
             JsonConvert.SerializeObject(GetLoadedSettings())));
+        string currentUiLang = ResolveGuiLanguage(working.Language);
+        Action<string> applyGuiLanguage = null;
 
         // Header & Footer
         TextBlock lblHeaderVersion = (TextBlock)win.FindName("LblHeaderVersion");
@@ -4415,8 +4671,8 @@ public class CPHInline
         Button btnSaveClose = (Button)win.FindName("BtnSaveClose");
         lblHeaderVersion.Text = "v" + ScriptVersion;
         bool _initDev = string.Equals(working.UpdateChannel, "dev", StringComparison.OrdinalIgnoreCase);
-        win.Title = "Subathon Settings — v" + ScriptVersion + (_initDev ? " (DEV)" : " (STABLE)");
-        txtChanBadge.Text = _initDev ? "CHANNEL: DEV" : "CHANNEL: STABLE";
+        win.Title = UiText("hdr_title", currentUiLang) + " — v" + ScriptVersion + (_initDev ? " (DEV)" : " (STABLE)");
+        txtChanBadge.Text = UiText(_initDev ? "hdr_chan_dev" : "hdr_chan_stable", currentUiLang);
         bdChanBadge.Background = new SolidColorBrush(_initDev ? Color.FromRgb(58, 43, 18) : Color.FromRgb(20, 50, 34));
         bdChanBadge.BorderBrush = new SolidColorBrush(_initDev ? Color.FromRgb(180, 116, 9) : Color.FromRgb(34, 197, 94));
         txtChanBadge.Foreground = new SolidColorBrush(_initDev ? Color.FromRgb(251, 191, 36) : Color.FromRgb(74, 222, 128));
@@ -4522,8 +4778,8 @@ public class CPHInline
 
         Action updateCoreSummary = () =>
         {
-            string capTxt = string.IsNullOrWhiteSpace(txtMaxCap.Text) ? "Unbegrenzt" : txtMaxCap.Text.Trim();
-            txtCoreSummary.Text = $"Startdauer: {txtDefaultStart.Text.Trim()} · Cap: {capTxt} · Sub T1/T2/T3: {txtAddSubT1.Text.Trim()} / {txtAddSubT2.Text.Trim()} / {txtAddSubT3.Text.Trim()} · Gift: {txtAddGiftSub.Text.Trim()} · 100 Bits: {txtAddBits.Text.Trim()}";
+            string capTxt = string.IsNullOrWhiteSpace(txtMaxCap.Text) ? UiText("t1_unlimited", currentUiLang) : txtMaxCap.Text.Trim();
+            txtCoreSummary.Text = UiTextFmt("t1_summary_fmt", currentUiLang, txtDefaultStart.Text.Trim(), capTxt, txtAddSubT1.Text.Trim(), txtAddSubT2.Text.Trim(), txtAddSubT3.Text.Trim(), txtAddGiftSub.Text.Trim(), txtAddBits.Text.Trim());
         };
         updateCoreSummary();
         txtDefaultStart.TextChanged += (s, e) => updateCoreSummary();
@@ -4577,22 +4833,22 @@ public class CPHInline
                 .Replace("%latestVersion%", "1.2.0")
                 .Replace("%filePath%", @".\plugins\sbot_subathon\updates\1.2.0\update.sb")
                 .Replace("%url%", GitHubRepoUrl);
-            txtMsgPreview.Text = "💬 Vorschau: " + preview;
+            txtMsgPreview.Text = UiText("lang_preview_prefix", currentUiLang) + preview;
         };
 
         Action loadSelectedMsgKey = () =>
         {
             if (listMsgs.SelectedItem == null) return;
             string key = listMsgs.SelectedItem.ToString();
-            string selLang = cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : "de";
-            lblEditKey.Text = "✏️ EDITOR: " + key;
+            string selLang = cmbLang.SelectedItem != null ? cmbLang.SelectedItem.ToString() : "en";
+            lblEditKey.Text = UiText("lang_editor_title", currentUiLang) + ": " + key;
             suppressMsgSync = true;
             if (selLang == "custom")
             {
                 txtMsgEditor.IsReadOnly = false;
                 txtMsgEditor.Text = working.CustomMessages.TryGetValue(key, out string cv) && !string.IsNullOrEmpty(cv)
                     ? cv
-                    : GetBuiltInMessage(key, "de");
+                    : GetBuiltInMessage(key, "en");
             }
             else
             {
@@ -4607,7 +4863,10 @@ public class CPHInline
         cmbLang.SelectionChanged += (s, e) =>
         {
             if (cmbLang.SelectedItem != null)
+            {
                 working.Language = NormalizeLanguage(cmbLang.SelectedItem.ToString());
+                applyGuiLanguage?.Invoke(working.Language);
+            }
             loadSelectedMsgKey();
         };
         txtMsgEditor.TextChanged += (s, e) =>
@@ -4621,19 +4880,20 @@ public class CPHInline
         {
             string baseLang = cmbLang.SelectedItem != null && cmbLang.SelectedItem.ToString() != "custom"
                 ? cmbLang.SelectedItem.ToString()
-                : "de";
+                : "en";
             for (int i = 0; i < MessageKeys.Length; i++)
                 working.CustomMessages[MessageKeys[i]] = GetBuiltInMessage(MessageKeys[i], baseLang);
             working.Language = "custom";
             cmbLang.SelectedItem = "custom";
+            applyGuiLanguage?.Invoke("custom");
             loadSelectedMsgKey();
-            lblFooterStatus.Text = $"Vorlage '{baseLang}' in Custom-Texte übernommen.";
+            lblFooterStatus.Text = UiTextFmt("lang_tpl_loaded", currentUiLang, baseLang);
         };
         btnResetTexts.Click += (s, e) =>
         {
             working.CustomMessages.Clear();
             loadSelectedMsgKey();
-            lblFooterStatus.Text = "Custom-Texte zurückgesetzt.";
+            lblFooterStatus.Text = UiText("lang_custom_cleared", currentUiLang);
         };
         listMsgs.SelectedIndex = 0;
 
@@ -4651,6 +4911,8 @@ public class CPHInline
             bdChanStable.BorderBrush = new SolidColorBrush(isDev ? Color.FromRgb(0x32, 0x32, 0x42) : Color.FromRgb(0x91, 0x46, 0xFF));
             bdChanDev.BorderBrush = new SolidColorBrush(isDev ? Color.FromRgb(0x91, 0x46, 0xFF) : Color.FromRgb(0x32, 0x32, 0x42));
             lblUpdInstalled.Text = "v" + ScriptVersion + (isDev ? " (DEV)" : " (STABLE)");
+            txtChanBadge.Text = UiText(isDev ? "hdr_chan_dev" : "hdr_chan_stable", currentUiLang);
+            win.Title = UiText("hdr_title", currentUiLang) + " — v" + ScriptVersion + (isDev ? " (DEV)" : " (STABLE)");
         };
         refreshChannelCards();
 
@@ -4690,10 +4952,10 @@ public class CPHInline
 
             styleUpdateBanner("unknown");
             lblUpdInstalled.Text = "v" + ScriptVersion + " (" + chLabel + ")";
-            txtUpdBannerRemote.Text = "Remote-Version: wird geprüft...";
-            lblUpdStatus.Text = "Automatischer Abgleich mit GitHub läuft...";
+            txtUpdBannerRemote.Text = UiText("upd_remote_checking", currentUiLang);
+            lblUpdStatus.Text = UiText("upd_status_checking", currentUiLang);
             if (showFooterStatus)
-                lblFooterStatus.Text = "Prüfe GitHub (" + ch + ")...";
+                lblFooterStatus.Text = UiText("upd_status_checking", currentUiLang);
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -4716,17 +4978,17 @@ public class CPHInline
                         lblUpdInstalled.Text = "v" + ScriptVersion + " (" + chLabel + ")";
                         if (!res.Success)
                         {
-                            string err = SanitizeLogText(string.IsNullOrWhiteSpace(res.Message) ? "GitHub nicht erreichbar" : res.Message);
+                            string err = SanitizeLogText(string.IsNullOrWhiteSpace(res.Message) ? "GitHub" : res.Message);
                             styleUpdateBanner("unknown");
-                            txtUpdBannerRemote.Text = "Remote-Version: unbekannt";
-                            lblUpdStatus.Text = "Status unbekannt (" + err + ")";
+                            txtUpdBannerRemote.Text = UiText("upd_remote_unknown", currentUiLang);
+                            lblUpdStatus.Text = UiTextFmt("upd_status_unknown", currentUiLang, err);
                             if (showFooterStatus)
-                                lblFooterStatus.Text = "Update-Prüfung fehlgeschlagen.";
+                                lblFooterStatus.Text = UiText("upd_check_fail", currentUiLang);
                         }
                         else
                         {
-                            string rawVer = string.IsNullOrWhiteSpace(res.RemoteVersion) ? "unbekannt" : res.RemoteVersion.Trim();
-                            string remoteVer = rawVer.StartsWith("v", StringComparison.OrdinalIgnoreCase) || rawVer == "unbekannt" ? rawVer : ("v" + rawVer);
+                            string rawVer = string.IsNullOrWhiteSpace(res.RemoteVersion) ? "unknown" : res.RemoteVersion.Trim();
+                            string remoteVer = rawVer.StartsWith("v", StringComparison.OrdinalIgnoreCase) || rawVer == "unknown" ? rawVer : ("v" + rawVer);
                             string _uRemClean = (remoteVer ?? "").Trim();
                             if (_uRemClean.StartsWith("vdev-", StringComparison.OrdinalIgnoreCase)) _uRemClean = _uRemClean.Substring(1);
                             bool _uIsDev = (rbChanDev != null && rbChanDev.IsChecked == true) || _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase);
@@ -4735,28 +4997,28 @@ public class CPHInline
                                 string _uRemSha = _uRemClean.StartsWith("dev-", StringComparison.OrdinalIgnoreCase) ? _uRemClean.Substring(4).Trim() : ((_uRemClean.LastIndexOf('(') >= 0 && _uRemClean.LastIndexOf(')') > _uRemClean.LastIndexOf('(') + 1) ? _uRemClean.Substring(_uRemClean.LastIndexOf('(') + 1, _uRemClean.LastIndexOf(')') - _uRemClean.LastIndexOf('(') - 1).Trim() : _uRemClean); if (_uRemSha.Length > 7) _uRemSha = _uRemSha.Substring(0, 7);
                                 string _uLocSha = "";
                                 try { _uLocSha = (CPH.GetGlobalVar<string>(VarInstalledDevSha, true) ?? "").Trim(); } catch { }
-                                _uLocSha = ResolveInstalledDevShaWithFolderFallback(_uLocSha); string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unbekannt");
+                                _uLocSha = ResolveInstalledDevShaWithFolderFallback(_uLocSha); string _uLocShort = _uLocSha.Length >= 7 ? _uLocSha.Substring(0, 7).ToLowerInvariant() : (_uLocSha.Length > 0 ? _uLocSha.ToLowerInvariant() : "unknown");
                                 lblUpdInstalled.Text = "v" + ScriptVersion + " • Commit " + _uLocShort + " (DEV)";
-                                txtUpdBannerRemote.Text = "Remote-Version: v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)";
+                                txtUpdBannerRemote.Text = UiTextFmt("upd_remote_fmt", currentUiLang, "v" + ScriptVersion + " • Commit " + _uRemSha + " (DEV)");
                             }
                             else
                             {
                                 lblUpdInstalled.Text = "v" + ScriptVersion + " (STABLE)";
-                                txtUpdBannerRemote.Text = "Remote-Version: " + (_uRemClean == "unbekannt" || _uRemClean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? _uRemClean : ("v" + _uRemClean));
+                                txtUpdBannerRemote.Text = UiTextFmt("upd_remote_fmt", currentUiLang, _uRemClean == "unknown" || _uRemClean.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? _uRemClean : ("v" + _uRemClean));
                             }
                             if (res.UpdateAvailable)
                             {
                                 styleUpdateBanner("outdated");
-                                lblUpdStatus.Text = "Update erforderlich! Neue Version auf GitHub verfügbar.";
+                                lblUpdStatus.Text = UiText("upd_status_outdated", currentUiLang);
                                 if (showFooterStatus)
-                                    lblFooterStatus.Text = "Update verfügbar: " + remoteVer;
+                                    lblFooterStatus.Text = UiTextFmt("upd_avail_status", currentUiLang, remoteVer);
                             }
                             else
                             {
                                 styleUpdateBanner("ok");
-                                lblUpdStatus.Text = "Aktuell — du nutzt die neueste Version.";
+                                lblUpdStatus.Text = UiText("upd_status_ok", currentUiLang);
                                 if (showFooterStatus)
-                                    lblFooterStatus.Text = "Aktuell (" + remoteVer + ")";
+                                    lblFooterStatus.Text = UiTextFmt("upd_ok_status", currentUiLang, remoteVer);
                             }
                         }
                     });
@@ -4788,13 +5050,13 @@ public class CPHInline
                     string raw = File.ReadAllText(tokenPath, Encoding.UTF8).Trim();
                     if (raw.StartsWith(DpapiSecretPrefix, StringComparison.Ordinal))
                     {
-                        txtTokenStatus.Text = "🔒 Gespeichert in data\\github_token.txt (Windows DPAPI verschlüsselt)";
+                        txtTokenStatus.Text = UiText("upd_tok_dpapi", currentUiLang);
                         txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
                         return;
                     }
                     if (!string.IsNullOrEmpty(raw))
                     {
-                        txtTokenStatus.Text = "⚠️ Klartext in data\\github_token.txt gefunden (wird beim Prüfen migriert)";
+                        txtTokenStatus.Text = UiText("upd_tok_plain", currentUiLang);
                         txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(252, 211, 77));
                         return;
                     }
@@ -4802,11 +5064,11 @@ public class CPHInline
                 string envTok = Environment.GetEnvironmentVariable(GitHubTokenEnvVar);
                 if (!string.IsNullOrWhiteSpace(envTok))
                 {
-                    txtTokenStatus.Text = "🌐 Aktiv über Umgebungsvariable " + GitHubTokenEnvVar;
+                    txtTokenStatus.Text = UiTextFmt("upd_tok_env", currentUiLang, GitHubTokenEnvVar);
                     txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(134, 239, 172));
                     return;
                 }
-                txtTokenStatus.Text = "Kein Token hinterlegt (nur für private Repos oder höhere API-Limits nötig)";
+                txtTokenStatus.Text = UiText("upd_tok_none", currentUiLang);
                 txtTokenStatus.Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 176));
             }
             catch { }
@@ -4819,18 +5081,18 @@ public class CPHInline
             string entered = StripControlChars(pwdGitHubToken.Password ?? "").Trim();
             if (string.IsNullOrEmpty(entered))
             {
-                MessageBox.Show(win, "Bitte einen gültigen GitHub-Token eingeben (oder 'Entfernen' klicken).", "GitHub-Token", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(win, UiText("upd_tok_none", currentUiLang), "GitHub Token", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             if (SaveSecretFile(GitHubTokenFileName, entered))
             {
                 pwdGitHubToken.Password = "";
                 refreshTokenStatus();
-                lblFooterStatus.Text = "🔒 GitHub-Token DPAPI-verschlüsselt gespeichert.";
+                lblFooterStatus.Text = UiText("upd_tok_saved", currentUiLang);
             }
             else
             {
-                MessageBox.Show(win, "Token konnte nicht gespeichert werden. Details siehe Streamer.bot-Log.", "Fehler", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(win, UiText("status_save_err", currentUiLang), "Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         };
 
@@ -4840,7 +5102,7 @@ public class CPHInline
             {
                 pwdGitHubToken.Password = "";
                 refreshTokenStatus();
-                lblFooterStatus.Text = "🗑️ GitHub-Token entfernt.";
+                lblFooterStatus.Text = UiText("upd_tok_removed", currentUiLang);
             }
         };
 
@@ -4855,7 +5117,7 @@ public class CPHInline
         btnUpdDownload.Click += (s, e) =>
         {
             string chan = rbChanDev.IsChecked == true ? "dev" : "stable";
-            lblUpdStatus.Text = "Lade update.sb (" + chan + ") herunter...";
+            lblUpdStatus.Text = UiTextFmt("upd_dl_start", currentUiLang, chan);
             btnUpdDownload.IsEnabled = false;
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -4883,8 +5145,8 @@ public class CPHInline
                         string version = !string.IsNullOrEmpty(dl.TargetVersion) ? dl.TargetVersion : chan;
                         MessageBox.Show(
                             win,
-                            "Update " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
-                            "Update bereit",
+                            UiTextFmt("upd_dl_ready_msg", currentUiLang, version, FormatChatSafePath(dl.FilePath, false)),
+                            UiText("upd_dl_ready_title", currentUiLang),
                             MessageBoxButton.OK,
                             MessageBoxImage.Information);
                         win.Close();
@@ -4895,7 +5157,7 @@ public class CPHInline
 
         btnUpdRollback.Click += (s, e) =>
         {
-            lblUpdStatus.Text = "Lade letztes Stable-Release für Rollback...";
+            lblUpdStatus.Text = UiTextFmt("upd_dl_start", currentUiLang, "stable");
             btnUpdRollback.IsEnabled = false;
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -4923,8 +5185,8 @@ public class CPHInline
                         string version = !string.IsNullOrEmpty(dl.TargetVersion) ? dl.TargetVersion : "stable";
                         MessageBox.Show(
                             win,
-                            "Rollback auf " + version + " gespeichert (" + FormatChatSafePath(dl.FilePath, false) + ") & in Zwischenablage kopiert!\n\nIn Streamer.bot: Import → Strg+V → Overwrite Existing → Import.\n\nAlle Einstellungen wurden gespeichert und dieses Fenster wird jetzt automatisch geschlossen, damit der Import in Streamer.bot nicht hängt.",
-                            "Rollback bereit",
+                            UiTextFmt("upd_dl_ready_msg", currentUiLang, version, FormatChatSafePath(dl.FilePath, false)),
+                            UiText("upd_rb_ready_title", currentUiLang),
                             MessageBoxButton.OK,
                             MessageBoxImage.Information);
                         win.Close();
@@ -5014,7 +5276,7 @@ public class CPHInline
                 }
             }
             refreshLiveStatus();
-            lblFooterStatus.Text = "Subathon pausiert.";
+            lblFooterStatus.Text = UiText("sys_paused_status", currentUiLang);
         };
 
         btnSysResume.Click += (s, e) =>
@@ -5030,7 +5292,7 @@ public class CPHInline
                 }
             }
             refreshLiveStatus();
-            lblFooterStatus.Text = "Subathon fortgesetzt.";
+            lblFooterStatus.Text = UiText("sys_resumed_status", currentUiLang);
         };
 
         btnSysReset.Click += (s, e) =>
@@ -5045,7 +5307,7 @@ public class CPHInline
                 UpdateVariablesUnlocked(GetStoredLanguageFast());
             }
             refreshLiveStatus();
-            lblFooterStatus.Text = "Subathon zurückgesetzt (Stopped).";
+            lblFooterStatus.Text = UiText("sys_reset_status", currentUiLang);
         };
 
         btnOpenPluginDir.Click += (s, e) =>
@@ -5085,14 +5347,15 @@ public class CPHInline
         {
             if (!HasLegacySettings())
             {
-                lblFooterStatus.Text = "Keine Legacy-Einstellungen in Global Variables gefunden – settings.json unverändert.";
+                lblFooterStatus.Text = UiText("sys_mig_none", currentUiLang);
                 return;
             }
             SubathonSettings migrated = BuildSettingsFromLegacyState();
             if (SaveSettingsWithBackup(migrated, createBackup: true))
             {
                 working = migrated;
-                lblFooterStatus.Text = "Legacy-Einstellungen erfolgreich migriert & gespeichert.";
+                applyGuiLanguage?.Invoke(working.Language);
+                lblFooterStatus.Text = UiText("sys_mig_done", currentUiLang);
             }
         };
 
@@ -5105,11 +5368,11 @@ public class CPHInline
             panelClEntries.Children.Clear();
             if (entries == null || entries.Count == 0)
             {
-                lblClStatus.Text = "Keine Einträge gefunden.";
+                lblClStatus.Text = UiText("chg_empty", currentUiLang);
                 return;
             }
 
-            lblClStatus.Text = $"{entries.Count} Einträge geladen.";
+            lblClStatus.Text = UiTextFmt("chg_loaded", currentUiLang, entries.Count);
             for (int i = 0; i < entries.Count; i++)
             {
                 ChangelogEntry item = entries[i];
@@ -5178,7 +5441,7 @@ public class CPHInline
                 return;
             }
 
-            lblClStatus.Text = "Lade Changelog von GitHub...";
+            lblClStatus.Text = UiText("chg_loading", currentUiLang);
             panelClEntries.Children.Clear();
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -5278,9 +5541,10 @@ public class CPHInline
         Action rebuildPluginVarCategories = delegate
         {
             suppressPluginVarCatChange = true;
-            string prevCat = cmbVarCat.SelectedItem != null ? cmbVarCat.SelectedItem.ToString() : "Alle Kategorien";
+            string allCatsLbl = UiText("var_all_cats", currentUiLang);
+            string prevCat = cmbVarCat.SelectedItem != null ? cmbVarCat.SelectedItem.ToString() : allCatsLbl;
             cmbVarCat.Items.Clear();
-            cmbVarCat.Items.Add("Alle Kategorien");
+            cmbVarCat.Items.Add(allCatsLbl);
             var seenCats = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < allPluginVars.Length; i++)
             {
@@ -5335,7 +5599,8 @@ public class CPHInline
             }
             string prevKey = (listPluginVars.SelectedIndex >= 0 && listPluginVars.SelectedIndex < filteredPluginVars.Count)
                 ? filteredPluginVars[listPluginVars.SelectedIndex].Key : null;
-            string cat = cmbVarCat.SelectedItem != null ? cmbVarCat.SelectedItem.ToString() : "Alle Kategorien";
+            string allCatsLbl = UiText("var_all_cats", currentUiLang);
+            string cat = cmbVarCat.SelectedItem != null ? cmbVarCat.SelectedItem.ToString() : allCatsLbl;
             string q = (txtVarSearch.Text ?? "").Trim().ToLowerInvariant();
             filteredPluginVars.Clear();
             listPluginVars.Items.Clear();
@@ -5343,7 +5608,7 @@ public class CPHInline
             for (int i = 0; i < allPluginVars.Length; i++)
             {
                 PluginVarDescriptor d = allPluginVars[i];
-                if (cat != "Alle Kategorien" && !string.Equals(d.Category, cat, StringComparison.OrdinalIgnoreCase)) continue;
+                if (cat != allCatsLbl && !string.Equals(d.Category, cat, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!string.IsNullOrEmpty(q) &&
                     d.Key.ToLowerInvariant().IndexOf(q, StringComparison.Ordinal) < 0 &&
                     d.Description.ToLowerInvariant().IndexOf(q, StringComparison.Ordinal) < 0) continue;
@@ -5379,7 +5644,7 @@ public class CPHInline
 
         cmbVarCat.SelectionChanged += delegate { if (!suppressPluginVarCatChange) refreshPluginVarsList(false); };
         txtVarSearch.TextChanged += delegate { refreshPluginVarsList(false); };
-        btnVarReload.Click += delegate { refreshPluginVarsList(true); lblFooterStatus.Text = "🔄 Alle Live-Variablen frisch aus Streamer.bot geladen."; };
+        btnVarReload.Click += delegate { refreshPluginVarsList(true); lblFooterStatus.Text = UiText("var_status_reloaded", currentUiLang); };
         listPluginVars.SelectionChanged += delegate { loadSelectedPluginVarIntoEditor(); };
 
         Action<long> stepPluginVarNum = delegate (long delta)
@@ -5407,11 +5672,11 @@ public class CPHInline
             if (WriteLivePluginVariable(d.Key, d.Type, raw, d.Persisted, out err))
             {
                 refreshPluginVarsList(false);
-                lblFooterStatus.Text = "✅ Live gesetzt: " + d.Key + " = " + raw;
+                lblFooterStatus.Text = UiTextFmt("var_status_applied", currentUiLang, d.Key, raw);
             }
             else
             {
-                lblFooterStatus.Text = "⚠️ Fehler: " + err;
+                lblFooterStatus.Text = "⚠️ " + err;
             }
         };
         btnVarReset.Click += delegate
@@ -5423,7 +5688,7 @@ public class CPHInline
             if (WriteLivePluginVariable(d.Key, d.Type, d.DefaultValue, d.Persisted, out err))
             {
                 refreshPluginVarsList(false);
-                lblFooterStatus.Text = "↺ Auf Standard zurückgesetzt: " + d.Key + " = " + d.DefaultValue;
+                lblFooterStatus.Text = UiTextFmt("var_status_reset", currentUiLang, d.Key, d.DefaultValue);
             }
         };
         btnVarUnset.Click += delegate
@@ -5435,9 +5700,9 @@ public class CPHInline
             {
                 CPH.UnsetGlobalVar(d.Key, d.Persisted);
                 refreshPluginVarsList(false);
-                lblFooterStatus.Text = "🗑️ Variable gelöscht (Unset): " + d.Key;
+                lblFooterStatus.Text = UiTextFmt("var_status_unset", currentUiLang, d.Key);
             }
-            catch (Exception ex) { lblFooterStatus.Text = "⚠️ Unset fehlgeschlagen: " + SanitizeLogText(ex.Message); }
+            catch (Exception ex) { lblFooterStatus.Text = UiTextFmt("var_status_unset_err", currentUiLang, SanitizeLogText(ex.Message)); }
         };
         btnCustomVarApply.Click += delegate
         {
@@ -5448,12 +5713,25 @@ public class CPHInline
             if (WriteLivePluginVariable(k, t, v, true, out err))
             {
                 refreshPluginVarsList(true);
-                lblFooterStatus.Text = "✅ Freie Variable live gesetzt: " + k + " (" + t + ") = " + v;
+                lblFooterStatus.Text = UiTextFmt("var_status_custom_ok", currentUiLang, k, t, v);
             }
             else
             {
                 lblFooterStatus.Text = "⚠️ " + err;
             }
+        };
+
+        applyGuiLanguage = (lang) =>
+        {
+            currentUiLang = ResolveGuiLanguage(lang);
+            ApplyGuiLanguageToTree(win, currentUiLang);
+            refreshChannelCards();
+            updateCoreSummary();
+            refreshTokenStatus();
+            rebuildPluginVarCategories();
+            refreshLiveStatus();
+            loadSelectedMsgKey();
+            lblFooterStatus.Text = UiText("status_ready", currentUiLang);
         };
 
         // Save Logic
@@ -5471,32 +5749,54 @@ public class CPHInline
             working.TimerId = txtTimerId.Text.Trim();
             working.AllowReviveOnAdd = chkReviveOnAdd.IsChecked == true;
             working.AutoPauseOnEnd = chkAutoPauseEnd.IsChecked == true;
-            working.Language = cmbLang.SelectedItem != null ? NormalizeLanguage(cmbLang.SelectedItem.ToString()) : "de";
+            working.Language = cmbLang.SelectedItem != null ? NormalizeLanguage(cmbLang.SelectedItem.ToString()) : DetectSystemLanguage();
             working.UpdateChannel = rbChanDev.IsChecked == true ? "dev" : "stable";
             working.CheckForUpdates = chkUpdAuto.IsChecked == true;
             working.UpdateNotifyChat = chkUpdNotify.IsChecked == true;
             working.DebugLogging = chkDebugLog.IsChecked == true;
 
             bool ok = SaveSettingsWithBackup(working, createBackup: true);
-            lblFooterStatus.Text = ok ? "Einstellungen gespeichert (Backup erstellt)." : "Fehler beim Speichern der Einstellungen!";
+            if (ok) applyGuiLanguage(working.Language);
+            lblFooterStatus.Text = ok ? UiTextFmt("status_saved", currentUiLang, DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)) : UiText("status_save_err", currentUiLang);
             return ok;
         };
 
         btnResetDefaults.Click += (s, e) =>
         {
-            if (MessageBox.Show(win, "Alle Einstellungen auf Standardwerte zurücksetzen? (Ein Backup wird automatisch erstellt.)", "Standardwerte", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            if (MessageBox.Show(win, UiText("msg_defaults_confirm", currentUiLang), UiText("msg_defaults_title", currentUiLang), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
             {
-                working = SubathonSettings.CreateDefaults();
+                working = NormalizeSettings(SubathonSettings.CreateDefaults());
                 SaveSettingsWithBackup(working, createBackup: true);
-                lblFooterStatus.Text = "Standardwerte wiederhergestellt & gespeichert. Fenster bitte neu öffnen.";
+                txtAddSubT1.Text = working.AddSubTier1;
+                txtAddSubT2.Text = working.AddSubTier2;
+                txtAddSubT3.Text = working.AddSubTier3;
+                txtAddGiftSub.Text = working.AddGiftSub;
+                txtAddBits.Text = working.AddBitsPer100;
+                txtAddDonation.Text = working.AddDonationPerEuro;
+                txtAddFollow.Text = working.AddFollow;
+                txtDefaultStart.Text = working.DefaultStartDuration;
+                txtMaxCap.Text = working.MaxDurationCap;
+                txtTimerId.Text = working.TimerId;
+                chkReviveOnAdd.IsChecked = working.AllowReviveOnAdd;
+                chkAutoPauseEnd.IsChecked = working.AutoPauseOnEnd;
+                cmbLang.SelectedItem = working.Language;
+                rbChanStable.IsChecked = working.UpdateChannel == "stable";
+                rbChanDev.IsChecked = working.UpdateChannel == "dev";
+                chkUpdAuto.IsChecked = working.CheckForUpdates;
+                chkUpdNotify.IsChecked = working.UpdateNotifyChat;
+                chkDebugLog.IsChecked = working.DebugLogging;
+                applyGuiLanguage(working.Language);
+                lblFooterStatus.Text = UiText("status_defaults_saved", currentUiLang);
             }
         };
         btnSaveClose.Click += (s, e) =>
         {
             if (applyFormToSettings())
-                lblFooterStatus.Text = "Gespeichert • " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                lblFooterStatus.Text = UiTextFmt("status_saved", currentUiLang, DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture));
         };
         btnCancel.Click += (s, e) => win.Close();
+
+        applyGuiLanguage(working.Language);
 
         win.Closed += (s, e) =>
         {
