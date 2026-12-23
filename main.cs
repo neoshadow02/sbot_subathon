@@ -25,7 +25,7 @@ public class CPHInline
     // =========================================================================
     // CONSTANTS & CONFIGURATION KEYS
     // =========================================================================
-    private const string ScriptVersion = "1.2.0";
+    private const string ScriptVersion = "1.2.1";
     private const string LogTag = "[Subathon]";
     private const string DefaultUpdateChannel = "dev";
     private const string GitHubRepoOwner = "neoshadow02";
