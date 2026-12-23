@@ -5373,17 +5373,24 @@ public class CPHInline
                 return;
             }
 
-            lblClStatus.Text = UiTextFmt("chg_loaded", currentUiLang, entries.Count);
+            lblClStatus.Text = "Quelle: " + GitHubRepoOwner + "/" + GitHubRepoName + "  •  " + entries.Count + " Einträge  •  Stand: " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             for (int i = 0; i < entries.Count; i++)
             {
                 ChangelogEntry item = entries[i];
+                string badgeText = string.IsNullOrWhiteSpace(item.Badge) ? "COMMIT" : item.Badge.Trim().ToUpperInvariant();
+                SolidColorBrush bBg = new SolidColorBrush(Color.FromRgb(34, 34, 46));
+                SolidColorBrush bBd = new SolidColorBrush(Color.FromRgb(78, 78, 102));
+                SolidColorBrush bFg = new SolidColorBrush(Color.FromRgb(210, 210, 228));
+                if (badgeText == "FIX") { bBg = new SolidColorBrush(Color.FromRgb(20, 50, 34)); bBd = new SolidColorBrush(Color.FromRgb(34, 197, 94)); bFg = new SolidColorBrush(Color.FromRgb(74, 222, 128)); }
+                else if (badgeText == "FEAT" || badgeText == "RELEASE") { bBg = new SolidColorBrush(Color.FromRgb(46, 34, 72)); bBd = new SolidColorBrush(Color.FromRgb(145, 70, 255)); bFg = new SolidColorBrush(Color.FromRgb(196, 155, 255)); }
+
                 var row = new Border
                 {
-                    Background = new SolidColorBrush(Color.FromRgb(0x17, 0x17, 0x1E)),
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x32, 0x32, 0x42)),
+                    Background = new SolidColorBrush(Color.FromRgb(23, 23, 30)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(50, 50, 66)),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(12, 8, 12, 8),
+                    Padding = new Thickness(12, 10, 12, 10),
                     Margin = new Thickness(0, 0, 0, 8)
                 };
 
@@ -5392,8 +5399,9 @@ public class CPHInline
                 {
                     Content = "↗ GitHub",
                     Style = (Style)win.FindResource("DarkButton"),
-                    Padding = new Thickness(10, 4, 10, 4),
-                    FontSize = 11.5
+                    Padding = new Thickness(10, 3, 10, 3),
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Top
                 };
                 DockPanel.SetDock(linkBtn, Dock.Right);
                 string targetUrl = item.Url;
@@ -5404,25 +5412,30 @@ public class CPHInline
                 dock.Children.Add(linkBtn);
 
                 var left = new StackPanel();
-                var topLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 3) };
+                var topLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
                 var badgeBd = new Border
                 {
-                    Background = (Brush)new BrushConverter().ConvertFromString(item.BadgeBg),
+                    Background = bBg,
+                    BorderBrush = bBd,
+                    BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(6, 1, 6, 1),
+                    Padding = new Thickness(7, 2, 7, 2),
                     Margin = new Thickness(0, 0, 8, 0)
                 };
                 badgeBd.Child = new TextBlock
                 {
-                    Text = item.Badge,
-                    Foreground = (Brush)new BrushConverter().ConvertFromString(item.BadgeFg),
+                    Text = badgeText,
+                    Foreground = bFg,
                     FontWeight = FontWeights.Bold,
                     FontSize = 10.5
                 };
                 topLine.Children.Add(badgeBd);
-                topLine.Children.Add(new TextBlock { Text = item.RefLabel + " · " + item.DateLabel, Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0xB0)), FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+                if (!string.IsNullOrEmpty(item.RefLabel))
+                    topLine.Children.Add(new TextBlock { Text = item.RefLabel, Foreground = new SolidColorBrush(Color.FromRgb(167, 139, 250)), FontFamily = new FontFamily("Consolas"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+                if (!string.IsNullOrEmpty(item.DateLabel))
+                    topLine.Children.Add(new TextBlock { Text = item.DateLabel, Foreground = new SolidColorBrush(Color.FromRgb(140, 140, 165)), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
                 left.Children.Add(topLine);
-                left.Children.Add(new TextBlock { Text = item.Title, Foreground = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF8)), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+                left.Children.Add(new TextBlock { Text = item.Title, Foreground = new SolidColorBrush(Color.FromRgb(240, 240, 248)), FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
 
                 dock.Children.Add(left);
                 row.Child = dock;
